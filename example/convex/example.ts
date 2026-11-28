@@ -19,6 +19,9 @@ const scoped = new Experiments(components.experiments, {
   defaultStatus: "draft",
 });
 
+/** A client misconfigured with an empty `defaultScope`; its mutations are rejected. */
+const emptyScoped = new Experiments(components.experiments, { defaultScope: "" });
+
 const variantArg = v.array(v.object({ key: v.string(), weight: v.number() }));
 const statusArg = v.union(
   v.literal("draft"),
@@ -81,9 +84,9 @@ export const define = mutation({
   handler: (ctx, a) =>
     experiments.define(ctx, a.key, {
       variants: a.variants,
-      scope: a.scope,
-      salt: a.salt,
-      status: a.status,
+      ...(a.scope === undefined ? {} : { scope: a.scope }),
+      ...(a.salt === undefined ? {} : { salt: a.salt }),
+      ...(a.status === undefined ? {} : { status: a.status }),
     }),
 });
 
@@ -141,7 +144,10 @@ export const listExperiments = query({
   args: { scope: v.optional(v.string()), status: v.optional(statusArg) },
   returns: experimentList,
   handler: (ctx, a) =>
-    experiments.listExperiments(ctx, { scope: a.scope, status: a.status }),
+    experiments.listExperiments(ctx, {
+      ...(a.scope === undefined ? {} : { scope: a.scope }),
+      ...(a.status === undefined ? {} : { status: a.status }),
+    }),
 });
 
 /** Minimal listExperiments — omits scope + status to exercise client defaults. */
@@ -166,7 +172,10 @@ export const deleteExperiment = mutation({
   },
   returns: v.number(),
   handler: (ctx, a) =>
-    experiments.deleteExperiment(ctx, a.key, { scope: a.scope, batch: a.batch }),
+    experiments.deleteExperiment(ctx, a.key, {
+      ...(a.scope === undefined ? {} : { scope: a.scope }),
+      ...(a.batch === undefined ? {} : { batch: a.batch }),
+    }),
 });
 
 /** Minimal deleteExperiment — omits scope + batch to exercise the default batch. */
@@ -214,6 +223,18 @@ export const resultsScoped = query({
   args: { key: v.string() },
   returns: variantResults,
   handler: (ctx, a) => scoped.results(ctx, a.key),
+});
+
+export const defineEmptyScope = mutation({
+  args: { key: v.string(), variants: variantArg },
+  returns: v.object({ created: v.boolean() }),
+  handler: (ctx, a) => emptyScoped.define(ctx, a.key, { variants: a.variants }),
+});
+
+export const assignEmptyScope = mutation({
+  args: { key: v.string(), subjectRef: v.string() },
+  returns: assignResult,
+  handler: (ctx, a) => emptyScoped.assign(ctx, a.key, a.subjectRef),
 });
 
 /**

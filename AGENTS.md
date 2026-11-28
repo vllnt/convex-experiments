@@ -1,18 +1,30 @@
 <!-- convex-ai-start -->
+
 This project uses [Convex](https://convex.dev) as its backend.
 
-When working on Convex code, **always read `example/convex/_generated/ai/guidelines.md` first** for
-important guidelines on how to correctly use Convex APIs and patterns. The file contains rules that
+When working on Convex code, **always read
+`example/convex/_generated/ai/guidelines.md` first** for important guidelines on
+how to correctly use Convex APIs and patterns. The file contains rules that
 override what you may have learned about Convex from training data.
 
-Convex agent skills for common tasks can be installed by running `npx convex ai-files install`.
+Convex agent skills for common tasks can be installed by running
+`npx convex ai-files install`.
+
 <!-- convex-ai-end -->
+
+`example/convex/_generated/ai/guidelines.md` is generated and not committed, so a fresh clone does
+not have it: create it with `npx convex ai-files install` (in this repo:
+`pnpm exec convex ai-files install`). That command also creates `CLAUDE.md` and the
+`.claude/skills/convex*` folders, which this repo does not allow (`pnpm lint` fails while `CLAUDE.md`
+or `.claude/` exists), so delete them, then remove `.claude/skills/` and `.claude/` if they are now
+empty, and keep `AGENTS.md` as committed. The other files it writes (`.agents/`, `skills-lock.json`
+and the files under `example/convex/_generated/ai/`) are git-ignored and can stay.
 
 # @vllnt/convex-experiments
 
-Deterministic A/B experimentation — sticky variant assignment and deduped exposure tracking, as a
-Convex component. It follows the vllnt Component Standard (see the `oss-packages` hub
-`AGENTS.md`).
+Deterministic A/B testing for Convex: sticky weighted variant assignment, deduped exposure tracking
+and per-variant tallies, as a Convex component. It follows the vllnt Component Standard (see the
+`oss-packages` hub `AGENTS.md`).
 
 ## Agent instructions
 
@@ -73,9 +85,16 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 ## Key design decisions
 
 - **Deterministic, sticky assignment (storage-free, then persisted):** `pickVariant` hashes
-  `(scope:salt, subjectRef)` with FNV-1a and maps it onto the cumulative-weight line, so the same
-  subject always lands in the same weighted bucket — sticky even before anything is written. `assign`
-  persists that pick on first sight (and bumps the variant's `assigned` tally); later calls replay it.
+  `(scope:salt, subjectRef)` with FNV-1a over UTF-16 code units, then a 32-bit finalizer (murmur3
+  `fmix32`), and maps it onto the cumulative-weight line, so the same subject always lands in the same
+  weighted bucket — sticky even before anything is written. `assign` persists that pick on first sight
+  (and bumps the variant's `assigned` tally); later calls replay it.
+
+- **Finalizer after FNV-1a:** plain FNV-1a leaves refs that differ only in their last characters
+  (`u0..u199`, `user-1`, `42`) next to each other on the weight line, so a 90:10 split gave 200/0 on a
+  real backend. `fmix32` spreads every input bit across the output; the pinned vectors in
+  `src/unit.test.ts` catch any change to the hash input, separator or finalizer, which would move every
+  unassigned subject of a running experiment (a breaking change).
 
 - **`scope` is folded into the hash:** the bucket input is `${scope}:${salt}` so the same `subjectRef`
   buckets **independently per scope** — without this, a multi-tenant host running the "same" experiment
@@ -95,8 +114,8 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 
 - **`peek` — read-only deterministic assignment:** a query returns a subject's sticky variant
   **without persisting** (stored assignment if present, else the deterministic pick). This is the
-  SSR / server-component path and the flicker-free first-paint source for a future React hook; the
-  `logExposure` mutation then enrolls + tallies.
+  SSR / server-component path and the flicker-free first-paint source for the `useVariant` React
+  hook; the `logExposure` mutation then enrolls + tallies.
 
 - **Lifecycle + erasure:** `deleteExperiment` cascade-deletes the definition + assignments + exposures
   + tallies (bounded, self-rescheduling). `forgetSubject` erases one subject's assignment + exposure
@@ -113,7 +132,7 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
   host measures in its own tables and joins on the variant).
 
 - **Pure string hash, not `crypto.subtle`:** the component runs in a V8 isolate, so assignment uses a
-  synchronous FNV-1a hash — keeping `pickVariant` callable inside a mutation.
+  synchronous FNV-1a hash plus `fmix32` — keeping `pickVariant` callable inside a mutation.
 
 - **Fully typed, zero `v.any()`:** variant keys, weights, statuses, and refs are concrete types.
 
@@ -122,7 +141,7 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 - **Optional `./react` front-tooling:** thin hooks (`useVariant` on the deterministic `peek` for a
   flicker-free first paint, `useAssignment`, `useExperimentResults`) wrap `useQuery` over the host's
   **re-exported** query refs — the component never owns the host `api`. `react` is an optional peer
-  dep (a backend-only consumer pulls none of it); the hooks are render-tested in jsdom at 100%. No
+  dep (a backend-only consumer pulls none of it); the hooks are render-tested at 100% with `react-dom/server` (no DOM). No
   secret/cross-subject data is exposed (no-leak rule).
 
 ## Conventions
@@ -144,13 +163,13 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 
 | Changed | Update in the same commit |
 |---------|--------------------------|
-| Public API (define/setStatus/assign/logExposure/forgetSubject/deleteExperiment/getExperiment/listExperiments/getAssignment/peek/results) | README API Reference table, `docs/API.md`, `llms.txt` context |
-| Config options / defaults (`defaultScope`, `defaultStatus`, `salt`, delete batch) | README API Reference, `docs/API.md` constructor section |
-| Schema / tables / indexes | this file (Architecture), README Architecture, `docs/API.md` |
-| Error codes (`INVALID_VARIANTS`, `EXPERIMENT_LOCKED`) | `docs/API.md` → `## Error codes` table |
-| `peerDependencies.convex` version | `llms.txt` context line (`convex@^X.Y.Z`), `docs/API.md` Compatibility line, README Installation peer note |
+| Public API (define/setStatus/assign/logExposure/forgetSubject/deleteExperiment/getExperiment/listExperiments/getAssignment/peek/results) | README `## API` table, `docs/API.md` heading per export, `llms.txt` context |
+| Config options / defaults (`defaultScope`, `defaultStatus`, `salt`, delete batch) | README `## Limits and gotchas`, `docs/API.md` `Experiments` section |
+| Schema / tables / indexes | this file (Architecture: the tree and the table list) |
+| Error codes, reasons, messages (`INVALID_ARGUMENT`, `INVALID_VARIANTS`, `INVALID_BATCH`, `EXPERIMENT_LOCKED`) | README `## Errors and fixes`, `docs/API.md` → `## Error codes` table |
+| `peerDependencies.convex` version | `llms.txt` context line (`convex@^X.Y.Z`), `docs/API.md` Compatibility line, README `## Compatibility` |
 | Assignment / exposure / tally semantics | `docs/API.md`, Key design decisions above |
-| Any change | `pnpm generate:llms` to validate the `llms.txt` index |
+| Any change | `pnpm generate:llms`, then `pnpm build && pnpm test:package` (runs `scripts/check-docs.mjs`, the CI-enforced docs contract) |
 
 Grep old values before committing (e.g. `git grep "1.36.1"` → must be empty).
 

@@ -1,15 +1,19 @@
 {
   "name": "@vllnt/convex-experiments",
-  "version": "0.1.1",
-  "description": "Deterministic A/B experimentation — sticky variant assignment and deduped exposure tracking, as a Convex component",
+  "version": "0.2.0",
+  "description": "Deterministic A/B testing for Convex: sticky weighted variant assignment, deduped exposure tracking and per-variant tallies, as a Convex component.",
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.34.8",
   "files": [
     "dist",
     "src",
+    "docs/API.md",
+    "CHANGELOG.md",
+    "llms.txt",
     "!src/**/*.test.*",
-    "!src/**/*.spec.*"],
+    "!src/**/*.spec.*"
+  ],
   "exports": {
     "./package.json": "./package.json",
     ".": {
@@ -43,12 +47,13 @@
     "build:codegen": "pnpm codegen && pnpm build",
     "build:clean": "rm -rf dist *.tsbuildinfo && pnpm build:codegen",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/typecheck.tsbuildinfo",
-    "typecheck:ci": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/typecheck-ci.tsbuildinfo --project tsconfig.ci.json",
+    "typecheck:ci": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/typecheck-ci.tsbuildinfo --project tsconfig.ci.json && tsc --noEmit --project tsconfig.test.json",
     "lint": "pnpm check:agents && eslint --cache --cache-location node_modules/.cache/eslint/ .",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest --typecheck --clearScreen false",
     "test:coverage": "vitest run --coverage --coverage.reporter=text",
     "generate:llms": "node scripts/generate-llms.mjs",
+    "test:package": "node scripts/test-package.mjs && node scripts/check-docs.mjs",
     "preversion": "pnpm install --frozen-lockfile && pnpm build && pnpm test:coverage && pnpm typecheck && pnpm generate:llms",
     "check:agents": "node -e \"const f=require('node:fs');if(!f.existsSync('AGENTS.md')||f.existsSync('CLAUDE.md')||f.existsSync('.claude'))process.exit(1)\"",
     "codegen": "pnpm convex codegen --component-dir ./src/component"
@@ -64,25 +69,23 @@
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
-    "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@typescript/native": "npm:typescript@7.0.2",
-    "@vitest/coverage-v8": "^5.0.5",
-    "@vllnt/eslint-config": "2.0.0",
-    "@vllnt/typescript": "2.0.0",
-    "convex": "^1.48.0",
-    "convex-test": "^0.0.65",
-    "eslint": "^9.39.5",
-    "jsdom": "^30.1.3",
-    "prettier": "^3.9.10",
+    "@vitest/coverage-v8": "^5.1.1",
+    "@vllnt/eslint-config": "2.1.0",
+    "@vllnt/typescript": "3.0.0",
+    "convex": "^1.51.0",
+    "convex-test": "^0.0.73",
+    "eslint": "^10.15.0",
+    "prettier": "^3.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
   },
-  "homepage": "https://github.com/vllnt/convex-experiments#readme",
+  "homepage": "https://oss.vllnt.com/packages/convex-experiments",
   "bugs": {
     "url": "https://github.com/vllnt/convex-experiments/issues"
   },
@@ -99,7 +102,7 @@
     "url": "https://github.com/vllnt/convex-experiments"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "publishConfig": {
     "access": "public"
@@ -108,20 +111,21 @@
   "keywords": [
     "convex",
     "convex-component",
-    "experiments",
     "ab-testing",
     "split-testing",
-    "feature-experimentation"
+    "experiments",
+    "experimentation",
+    "variant-assignment",
+    "exposure-tracking",
+    "typescript",
+    "react"
   ],
   "pnpm": {
-    "minimumReleaseAge": 10080,
-    "minimumReleaseAgeExclude": [
-      "@vllnt/*"
-    ],
     "ignoredBuiltDependencies": [
       "esbuild"
     ],
     "overrides": {
+      "minimatch@>=7.0.0 <11.0.1": "11.0.9",
       "handlebars@<4.7.10": "^4.7.10",
       "deepmerge-ts@<8.0.0": "^8.0.2"
     }

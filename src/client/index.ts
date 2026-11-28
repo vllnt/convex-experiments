@@ -115,12 +115,12 @@ interface RunMutationCtx {
 }
 
 /**
- * Consumer-facing client for deterministic A/B experimentation. The host owns
- * meaning and auth; it passes an opaque `subjectRef` and variant keys, and the
- * component answers a sticky, weight-respecting variant plus a deduped exposure
- * tally. Assignment is release-control-free — pair it with a feature-flag
- * component for kill-switches; this layer only assigns and measures.
+ * Host-side client for the experiments component: define weighted experiments,
+ * assign each `subjectRef` a sticky variant, log exposures and read per-variant
+ * tallies. The host owns auth and passes opaque `subjectRef` and variant keys.
+ * The component does no release control and stores no outcome metric.
  *
+ * @see https://oss.vllnt.com/packages/convex-experiments
  * @example
  * ```ts
  * const experiments = new Experiments(components.experiments);
@@ -139,6 +139,12 @@ export class Experiments {
   private readonly defaultScope: string;
   private readonly defaultStatus: ExperimentStatus;
 
+  /**
+   * Create a client for one mounted component.
+   *
+   * @param component - The mount's function references, e.g. `components.experiments`.
+   * @param options - `defaultScope` (default `"global"`) and `defaultStatus` (default `"running"`).
+   */
   constructor(
     private readonly component: ExperimentsComponent,
     options: ExperimentsOptions = {},
@@ -156,7 +162,10 @@ export class Experiments {
    * evenly). `salt` defaults to `key`; `status` to the client default (`running`).
    * Returns `{ created }` — `false` when an existing definition was updated. Status
    * transitions are always allowed; `variants`/`salt` are immutable once a subject
-   * is assigned (throws `EXPERIMENT_LOCKED`).
+   * is assigned (throws `EXPERIMENT_LOCKED`). A new experiment needs `scope`, `key`
+   * and `salt` of at most 512 UTF-16 code units (`INVALID_ARGUMENT`); a new or
+   * changed variant set needs at most 100 variants (`INVALID_VARIANTS`, reason
+   * `too_many`) with keys of at most 512 (`key_too_long`).
    */
   define(
     ctx: RunMutationCtx,
@@ -189,7 +198,8 @@ export class Experiments {
   /**
    * Enroll a subject and return the sticky variant. `{ variant: null }` when the
    * experiment is absent or not running; otherwise `{ variant, isNew }`, `isNew`
-   * true only on the first persisting call.
+   * true only on the first persisting call. Throws `INVALID_ARGUMENT` for a new
+   * subject whose `subjectRef` is over 512 UTF-16 code units; a stored one replays.
    */
   assign(
     ctx: RunMutationCtx,
@@ -206,8 +216,10 @@ export class Experiments {
 
   /**
    * Record an exposure (enrolling the subject if needed) and return their variant,
-   * or `null` if not enrolled. Repeated exposures for one subject are deduped into
-   * a single tallied row.
+   * or `null` when the experiment is absent or not `running`. Repeated exposures
+   * for one subject share one row; every call adds 1 to the variant's `exposures`.
+   * Throws `INVALID_ARGUMENT` when enrolling a new subject whose `subjectRef` is
+   * over 512 UTF-16 code units; a subject stored with a longer one still logs.
    */
   logExposure(
     ctx: RunMutationCtx,
@@ -251,8 +263,8 @@ export class Experiments {
   /**
    * Read-only deterministic variant for a subject — the sticky variant **without
    * persisting**. Returns the stored assignment if present, else the deterministic
-   * pick; `null` when not enrolled. Use for SSR / a flicker-free first paint, then
-   * call `logExposure` to enroll + tally.
+   * pick; `null` when the experiment is absent or not `running`. Use for SSR / a
+   * flicker-free first paint, then call `logExposure` to enroll + tally.
    */
   peek(
     ctx: RunQueryCtx,
@@ -267,14 +279,14 @@ export class Experiments {
     });
   }
 
-  /** Every experiment in a scope, optionally filtered by `status`. */
+  /** Every experiment in a scope, optionally filtered by `status`, in creation order. */
   listExperiments(
     ctx: RunQueryCtx,
     opts: { scope?: string; status?: ExperimentStatus } = {},
   ): Promise<ExperimentDefinition[]> {
     return ctx.runQuery(this.component.queries.listExperiments, {
       scope: this.scopeOf(opts.scope),
-      status: opts.status,
+      ...(opts.status === undefined ? {} : { status: opts.status }),
     });
   }
 
@@ -314,7 +326,8 @@ export class Experiments {
 
   /**
    * Delete an experiment and all of its data (definition, assignments, exposures,
-   * tallies). Bounded + self-rescheduling; returns the rows removed this pass.
+   * tallies). Bounded + self-rescheduling; returns the rows removed by this first
+   * pass (the definition row is not counted).
    * Idempotent and safe on an absent experiment.
    */
   deleteExperiment(

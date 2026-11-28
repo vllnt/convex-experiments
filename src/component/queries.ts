@@ -34,7 +34,10 @@ export const getExperiment = query({
   },
 });
 
-/** Every experiment in a scope, optionally filtered by `status`. */
+/**
+ * Every experiment in a scope, optionally filtered by `status`, in creation order
+ * (the `by_scope` index breaks ties on `_creationTime`).
+ */
 export const listExperiments = query({
   args: { scope: v.string(), status: v.optional(experimentStatus) },
   returns: v.array(experimentDef),
@@ -125,7 +128,8 @@ export const peek = query({
  * Per-variant tallies for an experiment — `assigned`, distinct `subjects` exposed,
  * total `exposures`, and the configured `weight` (for sample-ratio-mismatch).
  * Reads the maintained `variantTallies` rows (O(variants)), never scanning the
- * exposure table. An experiment with no enrollment returns an empty array.
+ * exposure table. An absent experiment returns `[]`; a defined one returns a
+ * row per variant, zeroed until subjects enroll.
  */
 export const results = query({
   args: { scope: v.string(), key: v.string() },
