@@ -71,9 +71,28 @@ describe("useAssignment", () => {
     );
     expect(result.current).toBe(data);
   });
+
+  test("returns undefined while loading and null when not enrolled", () => {
+    useQueryMock.mockReturnValue(undefined);
+    const args = { scope: "tenant", key: "exp", subjectRef: "u1" };
+    const loading = renderHook(() => useAssignment(assignmentRef, args));
+    expect(loading.result.current).toBeUndefined();
+    expect(useQueryMock).toHaveBeenLastCalledWith(assignmentRef, args);
+    useQueryMock.mockReturnValue(null);
+    const none = renderHook(() => useAssignment(assignmentRef, args));
+    expect(none.result.current).toBeNull();
+  });
 });
 
 describe("useExperimentResults", () => {
+  test("returns undefined while loading and passes args through, including scope", () => {
+    useQueryMock.mockReturnValue(undefined);
+    const args = { scope: "tenant", key: "exp" };
+    const { result } = renderHook(() => useExperimentResults(resultsRef, args));
+    expect(result.current).toBeUndefined();
+    expect(useQueryMock).toHaveBeenLastCalledWith(resultsRef, args);
+  });
+
   test("forwards to useQuery and returns its data", () => {
     const data: VariantResult[] = [
       { variant: "control", assigned: 1, subjects: 1, exposures: 2, weight: 1 },

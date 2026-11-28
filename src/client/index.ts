@@ -273,7 +273,7 @@ export class Experiments {
     });
   }
 
-  /** Every experiment in a scope, optionally filtered by `status`. */
+  /** Every experiment in a scope, optionally filtered by `status`, in creation order. */
   listExperiments(
     ctx: RunQueryCtx,
     opts: { scope?: string; status?: ExperimentStatus } = {},

@@ -34,7 +34,10 @@ export const getExperiment = query({
   },
 });
 
-/** Every experiment in a scope, optionally filtered by `status`. */
+/**
+ * Every experiment in a scope, optionally filtered by `status`, in creation order
+ * (the `by_scope` index breaks ties on `_creationTime`).
+ */
 export const listExperiments = query({
   args: { scope: v.string(), status: v.optional(experimentStatus) },
   returns: v.array(experimentDef),

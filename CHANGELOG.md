@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format is based on
 - `pnpm test:package` (run in CI) fails when a required file is missing from the tarball, when a
   contributor or internal file would ship, or when an `llms.txt` link does not resolve inside it.
 - `docs/API.md` documents the `./react`, `./test` and `./convex.config` entry points and the exported types.
+- Document that `listExperiments` returns rows in creation order, and that `convex-test` 0.0.72 and
+  later need `convex >=1.46` (use 0.0.71 or older on `convex` 1.45).
+- Tests for lifecycle, lock, validation, erasure, delete-pass and query edge cases, the React hooks'
+  loading states, and `register()` under a custom mount name.
 
 ### Fixed
 
