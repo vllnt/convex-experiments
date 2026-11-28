@@ -107,6 +107,13 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
   wrongly promised "change salt to re-randomize"; that silently corrupts a live experiment, so it is
   now rejected.)
 
+- **Input caps, for new data only:** `scope`, `key`, `salt`, `subjectRef` and each variant key are at
+  most 512 UTF-16 code units (`string.length`, not characters or UTF-8 bytes); an experiment has at
+  most 100 variants. Over the cap throws `ConvexError` `INVALID_ARGUMENT`, or `INVALID_VARIANTS` with
+  reason `key_too_long` (variant key) or `too_many` (count). Only a mutation writing a new value checks
+  (`define` for a new experiment or changed `variants`/`salt`; `assign`/`logExposure` for a new
+  subject), after the empty-identifier check; older longer rows stay readable, erasable, deletable.
+
 - **O(variants) `results` via maintained tallies:** `results` reads the `variantTallies` rows — one per
   defined variant — rather than scanning every exposure row, so it doesn't hit Convex read limits or
   trigger a full re-scan on each exposure. It returns `assigned`, distinct `subjects`, total
