@@ -48,8 +48,11 @@ generic to narrow.
 `pickVariant(variants, "<scope>:<salt>", subjectRef)` (an internal function in
 `src/shared.ts`, not exported by any entry point): a 32-bit FNV-1a hash of
 `"<scope>:<salt>:<subjectRef>"`, computed over its UTF-16 code units
-(`charCodeAt`) rather than UTF-8 bytes, mapped onto the cumulative-weight line of
-the experiment's variants, in their defined order. The same subject always lands in
+(`charCodeAt`) rather than UTF-8 bytes, followed by a 32-bit finalizer (murmur3
+`fmix32`), mapped onto the cumulative-weight line of the experiment's variants,
+in their defined order. The finalizer keeps each variant's share at
+`weight / sum(weights)` for similar or sequential `subjectRef`s (`u1`, `u2`, …),
+not only for random IDs. The same subject always lands in
 the same weighted bucket, and `scope` is part of the input, so one `subjectRef`
 buckets independently in each scope. `salt` defaults to the experiment key and
 is fixed once a subject is assigned (see [`define`](#define)).

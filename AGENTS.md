@@ -85,9 +85,16 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 ## Key design decisions
 
 - **Deterministic, sticky assignment (storage-free, then persisted):** `pickVariant` hashes
-  `(scope:salt, subjectRef)` with FNV-1a and maps it onto the cumulative-weight line, so the same
-  subject always lands in the same weighted bucket — sticky even before anything is written. `assign`
-  persists that pick on first sight (and bumps the variant's `assigned` tally); later calls replay it.
+  `(scope:salt, subjectRef)` with FNV-1a over UTF-16 code units, then a 32-bit finalizer (murmur3
+  `fmix32`), and maps it onto the cumulative-weight line, so the same subject always lands in the same
+  weighted bucket — sticky even before anything is written. `assign` persists that pick on first sight
+  (and bumps the variant's `assigned` tally); later calls replay it.
+
+- **Finalizer after FNV-1a:** plain FNV-1a leaves refs that differ only in their last characters
+  (`u0..u199`, `user-1`, `42`) next to each other on the weight line, so a 90:10 split gave 200/0 on a
+  real backend. `fmix32` spreads every input bit across the output; the pinned vectors in
+  `src/unit.test.ts` catch any change to the hash input, separator or finalizer, which would move every
+  unassigned subject of a running experiment (a breaking change).
 
 - **`scope` is folded into the hash:** the bucket input is `${scope}:${salt}` so the same `subjectRef`
   buckets **independently per scope** — without this, a multi-tenant host running the "same" experiment
@@ -125,7 +132,7 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
   host measures in its own tables and joins on the variant).
 
 - **Pure string hash, not `crypto.subtle`:** the component runs in a V8 isolate, so assignment uses a
-  synchronous FNV-1a hash — keeping `pickVariant` callable inside a mutation.
+  synchronous FNV-1a hash plus `fmix32` — keeping `pickVariant` callable inside a mutation.
 
 - **Fully typed, zero `v.any()`:** variant keys, weights, statuses, and refs are concrete types.
 

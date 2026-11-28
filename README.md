@@ -367,8 +367,10 @@ other errors of its own: absent experiments and wrong scopes return `null`,
 - The variant is computed from `scope`, `salt` (default: the experiment key),
   `subjectRef` and the ordered variants and weights, with a 32-bit FNV-1a hash
   over the UTF-16 code units (`charCodeAt`) of `"<scope>:<salt>:<subjectRef>"`,
-  not its UTF-8 bytes. It is deterministic bucketing, not randomness or a
-  secret: anyone who knows those inputs can compute a subject's variant.
+  not its UTF-8 bytes, followed by a 32-bit finalizer (murmur3 `fmix32`), so
+  similar or sequential refs such as `u1`, `u2` still split by the weights. It
+  is deterministic bucketing, not randomness or a secret: anyone who knows those
+  inputs can compute a subject's variant.
 - Every `logExposure` call adds 1 to `exposures`; there is no idempotency key, so
   a retried call counts again. `subjects` counts each subject once. `assign`
   alone adds to `assigned`, not to `subjects` or `exposures`.

@@ -35,12 +35,30 @@ export function fnv1a(input: string): number {
 }
 
 /**
+ * The murmur3 32-bit finalizer (`fmix32`): spreads every input bit across the
+ * whole output. FNV-1a alone leaves inputs that differ only in their last
+ * characters (`u1`, `u2`, …) close together, which skews a weighted split.
+ */
+function fmix32(input: number): number {
+  let hash = input;
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}
+
+/**
  * Deterministically pick a variant for `subjectRef` from `variants`, weighted by
- * each variant's `weight`. The same `(salt, subjectRef)` always maps to the same
- * variant — sticky assignment with no storage — and the distribution matches the
- * weights. The component folds `scope` into the salt so the same subject buckets
- * independently per scope. Assumes a non-empty `variants` with positive weights;
- * the caller validates that upstream.
+ * each variant's `weight`. The bucket is FNV-1a over the UTF-16 code units of
+ * `"<salt>:<subjectRef>"`, then the murmur3 `fmix32` finalizer, mapped onto the
+ * cumulative-weight line in definition order. The same `(salt, subjectRef)`
+ * always maps to the same variant — sticky assignment with no storage — and each
+ * variant's share is `weight / sum(weights)`, also for similar or sequential
+ * `subjectRef`s. The component folds `scope` into the salt so the same subject
+ * buckets independently per scope. Assumes a non-empty `variants` with positive
+ * weights; the caller validates that upstream.
  */
 export function pickVariant(
   variants: readonly Variant[],
@@ -56,7 +74,7 @@ export function pickVariant(
     total += variant.weight;
   }
   // Map the hash into [0, total): a point on the cumulative-weight line.
-  let target = (fnv1a(`${salt}:${subjectRef}`) / 0x100000000) * total;
+  let target = (fmix32(fnv1a(`${salt}:${subjectRef}`)) / 0x100000000) * total;
   // Walk every variant but the last, subtracting its bucket width.
   for (const variant of variants.slice(0, -1)) {
     target -= variant.weight;

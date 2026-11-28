@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Weighted splits now hold for similar or sequential `subjectRef`s. The bucket hash had no final
+  mixing, so refs such as `u0..u199` landed next to each other: on a real backend a 90:10 split gave
+  200/0 and a 1:1 split over `u0..u19` gave 20/0. Random UUIDs were not affected.
 - Correct shipped doc comments: `results` returns a zeroed row per defined variant (not `[]`) for an
   experiment with no enrollment, `weight` is never `0`, and `setStatus` returns `true` whenever the
   experiment exists.
@@ -33,6 +36,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- **Breaking:** Assignment now mixes the hash: FNV-1a over the UTF-16 code units of
+  `"<scope>:<salt>:<subjectRef>"` is followed by a 32-bit finalizer (murmur3 `fmix32`), so weights
+  hold for similar or sequential `subjectRef`s. Stored assignments are kept, but a subject not yet
+  assigned in an experiment that runs across the upgrade can land in a different variant than 0.1.0
+  would have picked (and `peek` can change for them). Finish or stop such experiments before
+  upgrading, or define a new experiment key.
 - The publish workflow runs `pnpm test:package` before every canary and release; it now installs the
   packed tarball in a clean project, imports its runtime entries and type-checks every export. The
   tarball check also blocks `*.spec.mts` and `*.spec.cts` files.
