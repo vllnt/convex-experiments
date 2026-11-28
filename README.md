@@ -1,8 +1,8 @@
 # @vllnt/convex-experiments
 
-![A/B Experiments — @vllnt/convex-experiments](https://raw.githubusercontent.com/vllnt/convex-experiments/main/.github/assets/thumbnail.png)
-
 Deterministic A/B testing for Convex: sticky weighted variant assignment, deduped exposure tracking and per-variant tallies, as a Convex component.
+
+![A/B Experiments — @vllnt/convex-experiments](https://raw.githubusercontent.com/vllnt/convex-experiments/main/.github/assets/thumbnail.png)
 
 ## For coding agents
 
