@@ -141,7 +141,7 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 - **Optional `./react` front-tooling:** thin hooks (`useVariant` on the deterministic `peek` for a
   flicker-free first paint, `useAssignment`, `useExperimentResults`) wrap `useQuery` over the host's
   **re-exported** query refs — the component never owns the host `api`. `react` is an optional peer
-  dep (a backend-only consumer pulls none of it); the hooks are render-tested in jsdom at 100%. No
+  dep (a backend-only consumer pulls none of it); the hooks are render-tested at 100% with `react-dom/server` (no DOM). No
   secret/cross-subject data is exposed (no-leak rule).
 
 ## Conventions
