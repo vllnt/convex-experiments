@@ -19,6 +19,9 @@ const scoped = new Experiments(components.experiments, {
   defaultStatus: "draft",
 });
 
+/** A client misconfigured with an empty `defaultScope`; its mutations are rejected. */
+const emptyScoped = new Experiments(components.experiments, { defaultScope: "" });
+
 const variantArg = v.array(v.object({ key: v.string(), weight: v.number() }));
 const statusArg = v.union(
   v.literal("draft"),
@@ -220,6 +223,18 @@ export const resultsScoped = query({
   args: { key: v.string() },
   returns: variantResults,
   handler: (ctx, a) => scoped.results(ctx, a.key),
+});
+
+export const defineEmptyScope = mutation({
+  args: { key: v.string(), variants: variantArg },
+  returns: v.object({ created: v.boolean() }),
+  handler: (ctx, a) => emptyScoped.define(ctx, a.key, { variants: a.variants }),
+});
+
+export const assignEmptyScope = mutation({
+  args: { key: v.string(), subjectRef: v.string() },
+  returns: assignResult,
+  handler: (ctx, a) => emptyScoped.assign(ctx, a.key, a.subjectRef),
 });
 
 /**

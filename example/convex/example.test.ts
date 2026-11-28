@@ -493,6 +493,85 @@ describe("experiments — empty identifiers are rejected", () => {
   });
 });
 
+describe("experiments — define without status uses the client default", () => {
+  test.each(["stopped", "draft"] as const)(
+    "re-defining a %s experiment without status sets it back to running and enrolls",
+    async (status) => {
+      const t = setup();
+      await t.mutation(api.example.define, { key: "exp_r", variants: TWO_EVEN, status });
+      expect(
+        await t.mutation(api.example.assign, { key: "exp_r", subjectRef: "u1" }),
+      ).toEqual({ variant: null });
+      expect(
+        await t.mutation(api.example.defineDefaults, { key: "exp_r", variants: TWO_EVEN }),
+      ).toEqual({ created: false });
+      expect((await t.query(api.example.getExperiment, { key: "exp_r" }))?.status).toBe("running");
+      const r = await t.mutation(api.example.assign, { key: "exp_r", subjectRef: "u1" });
+      expect(r).toMatchObject({ isNew: true });
+      expect(r.variant).not.toBeNull();
+    },
+  );
+});
+
+describe("experiments — listExperiments scope, status and order", () => {
+  test("reads one scope, omitted scope means global, filters by status, keeps creation order", async () => {
+    const t = setup();
+    await t.mutation(api.example.define, { key: "zeta", variants: TWO_EVEN });
+    await t.mutation(api.example.define, { key: "alpha", variants: TWO_EVEN, status: "draft" });
+    await t.mutation(api.example.define, { key: "mid", variants: TWO_EVEN, status: "stopped" });
+    await t.mutation(api.example.define, { key: "other", variants: TWO_EVEN, scope: "tenant_b" });
+
+    const keys = (rows: { key: string }[]) => rows.map((row) => row.key);
+    expect(keys(await t.query(api.example.listExperimentsDefaults, {}))).toEqual(["zeta", "alpha", "mid"]);
+    expect(keys(await t.query(api.example.listExperiments, { scope: "global" }))).toEqual([
+      "zeta",
+      "alpha",
+      "mid",
+    ]);
+    expect(keys(await t.query(api.example.listExperiments, { status: "draft" }))).toEqual(["alpha"]);
+    expect(keys(await t.query(api.example.listExperiments, { status: "stopped" }))).toEqual(["mid"]);
+    expect(keys(await t.query(api.example.listExperiments, { scope: "tenant_b" }))).toEqual(["other"]);
+  });
+});
+
+describe("experiments — deleteExperiment default batch", () => {
+  test("without batch, the first pass deletes 200 rows per table and schedules one continuation", async () => {
+    const t = setup();
+    await t.mutation(api.example.define, { key: "exp_big", variants: TWO_EVEN });
+    for (let i = 0; i < 201; i++) {
+      await t.mutation(api.example.assign, { key: "exp_big", subjectRef: `u${i}` });
+    }
+    const tallyRows = (await t.query(api.example.results, { key: "exp_big" })).filter(
+      (row) => row.assigned > 0,
+    ).length;
+    const removed = await t.mutation(api.example.deleteExperimentDefaults, { key: "exp_big" });
+    expect(removed).toBe(200 + tallyRows);
+    expect(await t.query(api.example.getExperiment, { key: "exp_big" })).not.toBeNull();
+    expect(
+      await t.query(api.example.getAssignment, { key: "exp_big", subjectRef: "u99" }),
+    ).not.toBeNull();
+    vi.runAllTimers();
+    await t.finishInProgressScheduledFunctions();
+    expect(await t.query(api.example.getExperiment, { key: "exp_big" })).toBeNull();
+    expect(await t.query(api.example.results, { key: "exp_big" })).toEqual([]);
+    expect(
+      await t.query(api.example.getAssignment, { key: "exp_big", subjectRef: "u200" }),
+    ).toBeNull();
+  });
+});
+
+describe("experiments — client with an empty defaultScope", () => {
+  test("mutations are rejected with INVALID_ARGUMENT", async () => {
+    const t = setup();
+    await expect(
+      t.mutation(api.example.defineEmptyScope, { key: "exp", variants: TWO_EVEN }),
+    ).rejects.toThrow(/INVALID_ARGUMENT/);
+    await expect(
+      t.mutation(api.example.assignEmptyScope, { key: "exp", subjectRef: "u1" }),
+    ).rejects.toThrow(/INVALID_ARGUMENT/);
+  });
+});
+
 describe("experiments — host-side conversion measurement (boundary)", () => {
   test("the host records conversions in its own table, joined on the assigned variant", async () => {
     const t = setup();

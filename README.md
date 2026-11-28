@@ -367,8 +367,10 @@ other errors of its own: absent experiments and wrong scopes return `null`,
 - The variant is computed from `scope`, `salt` (default: the experiment key),
   `subjectRef` and the ordered variants and weights, with a 32-bit FNV-1a hash
   over the UTF-16 code units (`charCodeAt`) of `"<scope>:<salt>:<subjectRef>"`,
-  not its UTF-8 bytes. It is deterministic bucketing, not randomness or a
-  secret: anyone who knows those inputs can compute a subject's variant.
+  not its UTF-8 bytes, followed by a 32-bit finalizer (murmur3 `fmix32`), so
+  similar or sequential refs such as `u1`, `u2` still split by the weights. It
+  is deterministic bucketing, not randomness or a secret: anyone who knows those
+  inputs can compute a subject's variant.
 - Every `logExposure` call adds 1 to `exposures`; there is no idempotency key, so
   a retried call counts again. `subjects` counts each subject once. `assign`
   alone adds to `assigned`, not to `subjects` or `exposures`.
@@ -380,7 +382,8 @@ other errors of its own: absent experiments and wrong scopes return `null`,
   the last pass, so a `running` experiment keeps enrolling meanwhile: stop it first.
 - `listExperiments` and `results` are not paginated. `listExperiments` reads
   every experiment in the scope; calls that omit `scope` use the client
-  `defaultScope` (`"global"`), never all scopes.
+  `defaultScope` (`"global"`), never all scopes. Rows come back in creation
+  order within the scope (oldest first), not sorted by key.
 - `results` returns `[]` for an absent experiment and one zeroed row per defined
   variant before anyone enrolls.
 - Only mutations reject empty `scope`, `key` and `subjectRef` (`INVALID_ARGUMENT`).
@@ -406,7 +409,9 @@ other errors of its own: absent experiments and wrong scopes return `null`,
   `>=22`. Check with `npm view convex@1.51.0 engines`. ES modules only.
 - `@vllnt/convex-experiments/test` ships as TypeScript source (`src/test.ts`) and
   needs `convex-test` and Vite's `import.meta.glob`, for example through
-  `vitest`, with `vite/client` types.
+  `vitest`, with `vite/client` types. `convex-test` 0.0.72 and later require
+  `convex >=1.46`, so on `convex` 1.45 use `convex-test` 0.0.71 or older. Check
+  with `npm view convex-test@0.0.72 peerDependencies`.
 
 ## Testing
 
