@@ -23,19 +23,22 @@ All notable changes to this project are documented here. The format is based on
   hold for similar or sequential `subjectRef`s. Stored assignments are kept. A subject not yet
   assigned in an experiment that runs across the upgrade, `peek` for such a subject, and a subject
   re-enrolled after `forgetSubject` can land in a different variant than 0.1.0 picked. What to do:
-  finish or stop such experiments before upgrading, or define a new experiment key.
+  finish such experiments before upgrading, or stop them and do not restart them after the upgrade
+  (a restarted experiment mixes the two hashes), or define a new experiment key.
 - **Breaking:** `define`, `setStatus`, `assign`, `logExposure`, `forgetSubject` and
   `deleteExperiment` reject an empty `scope`, `key` or `subjectRef` with
   `ConvexError({ code: "INVALID_ARGUMENT" })`, and `define` rejects an empty variant key with
   `INVALID_VARIANTS` (`reason: "empty_key"`); 0.1.0 accepted them. What to do: pass non-empty
-  identifiers (including `defaultScope`), or validate them before calling.
+  identifiers (including `defaultScope`), or validate them before calling. Before upgrading, erase
+  or delete with 0.1.0 any data stored under an empty identifier; after the upgrade, `forgetSubject`
+  and `deleteExperiment` reject it too.
 - `define` and `setStatus` skip the write when nothing changed, so an idempotent re-define or a
   repeated `setStatus` no longer invalidates subscriptions that read the definition (`getExperiment`,
   `listExperiments`, `peek`, `results`). Return values are unchanged.
 - `deleteExperiment` deletes the definition in the same pass once every child table returns fewer
   rows than `batch`, so a small experiment is gone after one call instead of after a scheduled
   follow-up pass. It still returns the child rows removed by that pass.
-- The first `logExposure` for a subject updates its variant tally once instead of twice (same
+- A `logExposure` that enrolls a subject updates its variant tally once instead of twice (same
   counts, one write fewer).
 - `engines.node` moved from `>=18` to `>=20`, because the oldest supported `convex` peer (1.45) needs
   Node >=20. The `convex` peer range stays `^1.45.0` and `react >=18` stays an optional peer
