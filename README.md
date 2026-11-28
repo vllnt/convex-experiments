@@ -410,7 +410,7 @@ other errors of its own: absent experiments and wrong scopes return `null`,
 - `@vllnt/convex-experiments/test` ships as TypeScript source (`src/test.ts`) and
   needs `convex-test` and Vite's `import.meta.glob`, for example through
   `vitest`, with `vite/client` types. `convex-test` 0.0.72 and later require
-  `convex >=1.46`, so on `convex` 1.45 use `convex-test` 0.0.71 or older. Check
+  `convex ^1.46.0`, so on `convex` 1.45 use `convex-test` 0.0.71 or older. Check
   with `npm view convex-test@0.0.72 peerDependencies`.
 
 ## Testing
