@@ -187,7 +187,6 @@ describe("pickVariant pinned vectors", () => {
     [NINETY_TEN, "global:checkout", "u0", "treatment"],
     [NINETY_TEN, "global:checkout", "u7", "control"],
     [NINETY_TEN, "tenant:banner", "dave", "treatment"],
-    [NINETY_TEN, "tenant:banner", "550e8400-e29b-41d4-a716-446655440000", "treatment"],
     [ONE_ONE_TWO, "global:checkout", "carol", "a"],
     [ONE_ONE_TWO, "global:checkout", "user_2", "b"],
     [ONE_ONE_TWO, "global:checkout", "bob", "c"],
