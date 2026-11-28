@@ -32,6 +32,18 @@ All notable changes to this project are documented here. The format is based on
   identifiers (including `defaultScope`), or validate them before calling. Before upgrading, erase
   or delete with 0.1.0 any data stored under an empty identifier; after the upgrade, `forgetSubject`
   and `deleteExperiment` reject it too.
+- **Breaking:** New data is capped. `scope`, `key`, `salt`, `subjectRef` and each variant key may be
+  at most 512 UTF-16 code units (JavaScript `string.length`: an emoji counts as 2; neither
+  characters nor UTF-8 bytes), and an experiment at most 100 variants; 0.1.0 accepted any length
+  and count. Over the cap, `define` (new experiment, or a changed `variants` or `salt`), and
+  `assign` and `logExposure` (a new subject) throw `ConvexError({ code: "INVALID_ARGUMENT" })`, or
+  `INVALID_VARIANTS` with `reason: "key_too_long"` for a variant key and `reason: "too_many"` for
+  the count. Data stored by 0.1.0 over a cap stays readable, and `setStatus`, `forgetSubject`,
+  `deleteExperiment`, a `define` that changes only `status`, and `assign` or `logExposure` for a
+  subject already stored all keep working. A `define` that changes `variants` or `salt` is checked
+  as new data, even if it keeps the old over-long value, and an experiment with assignments stays
+  locked. What to do: keep identifiers within 512 and use at most 100 variants; for an existing
+  experiment with a longer key or more variants, define a new shorter key.
 - `define` and `setStatus` skip the write when nothing changed, so an idempotent re-define or a
   repeated `setStatus` no longer invalidates subscriptions that read the definition (`getExperiment`,
   `listExperiments`, `peek`, `results`). Return values are unchanged.
@@ -52,7 +64,8 @@ All notable changes to this project are documented here. The format is based on
   workflows install pnpm with Corepack instead of an outside action, the privacy guard pins its
   GitHub actions to commit SHAs, the Renovate config is gone (dependency updates are a manual pass
   under the 7-day rule), and `jsdom` and `@testing-library/react` are no longer dev dependencies (the
-  React hook tests render with `react-dom/server`); no effect on the published API.
+  React hook tests render with `react-dom/server`); every push to `main` now publishes a canary,
+  whichever files it changes; no effect on the published API.
 
 ### Removed
 

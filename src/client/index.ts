@@ -162,7 +162,10 @@ export class Experiments {
    * evenly). `salt` defaults to `key`; `status` to the client default (`running`).
    * Returns `{ created }` — `false` when an existing definition was updated. Status
    * transitions are always allowed; `variants`/`salt` are immutable once a subject
-   * is assigned (throws `EXPERIMENT_LOCKED`).
+   * is assigned (throws `EXPERIMENT_LOCKED`). A new experiment needs `scope`, `key`
+   * and `salt` of at most 512 UTF-16 code units (`INVALID_ARGUMENT`); a new or
+   * changed variant set needs at most 100 variants (`INVALID_VARIANTS`, reason
+   * `too_many`) with keys of at most 512 (`key_too_long`).
    */
   define(
     ctx: RunMutationCtx,
@@ -195,7 +198,8 @@ export class Experiments {
   /**
    * Enroll a subject and return the sticky variant. `{ variant: null }` when the
    * experiment is absent or not running; otherwise `{ variant, isNew }`, `isNew`
-   * true only on the first persisting call.
+   * true only on the first persisting call. Throws `INVALID_ARGUMENT` for a new
+   * subject whose `subjectRef` is over 512 UTF-16 code units; a stored one replays.
    */
   assign(
     ctx: RunMutationCtx,
@@ -214,6 +218,8 @@ export class Experiments {
    * Record an exposure (enrolling the subject if needed) and return their variant,
    * or `null` when the experiment is absent or not `running`. Repeated exposures
    * for one subject share one row; every call adds 1 to the variant's `exposures`.
+   * Throws `INVALID_ARGUMENT` when enrolling a new subject whose `subjectRef` is
+   * over 512 UTF-16 code units; a subject stored with a longer one still logs.
    */
   logExposure(
     ctx: RunMutationCtx,

@@ -23,7 +23,11 @@ reject empty identifiers (`peek` with `subjectRef: ""` returns a variant). Every
 subject once. `results` reads maintained per-variant tallies (`assigned`,
 `subjects`, `exposures`, `weight`) in O(variants). Client defaults:
 `defaultScope: "global"`, `defaultStatus: "running"`. Delete batches default to
-200 and must be integers 1..500 (`INVALID_BATCH`). Invalid input throws
+200 and must be integers 1..500 (`INVALID_BATCH`). New data is capped: `scope`,
+`key`, `salt`, `subjectRef` and each variant key at most 512 UTF-16 code units
+(JavaScript `string.length`, so an emoji counts as 2), and at most 100 variants
+(`INVALID_ARGUMENT`; `INVALID_VARIANTS` with reason `key_too_long` or `too_many`);
+data stored with longer values stays readable and erasable. Invalid input throws
 `ConvexError` with `data.code` `INVALID_ARGUMENT`, `INVALID_VARIANTS` (with a
 `reason`), `INVALID_BATCH` or `EXPERIMENT_LOCKED`. The host owns auth, the
 outcome metric (in its own tables, joined on the variant), significance tests

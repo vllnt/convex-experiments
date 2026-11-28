@@ -68,6 +68,18 @@ never store one, so the query returns `null`, `{ variant: null }` or `[]`. An
 empty `subjectRef` is different: `peek(ctx, key, "")` on a `running` experiment
 returns a real variant (the deterministic pick for the empty string).
 
+**Size limits (new data only).** `scope`, `key`, `salt`, `subjectRef` and each
+variant key are at most 512 UTF-16 code units, and an experiment has at most 100
+variants. Length is JavaScript `string.length`: it counts UTF-16 code units, not
+characters and not UTF-8 bytes, so an emoji counts as 2 and `"é"` as 1. A value of
+exactly 512 is accepted; 513 is rejected. The limits apply where a mutation writes
+a new value: `define` for a new experiment, and for a changed `variants` or `salt`;
+`assign` and `logExposure` for a subject that has no stored assignment. Queries
+(including `peek`) do not check length. Rows stored before the limits, with longer
+values, stay readable, and `setStatus`, `forgetSubject`, `deleteExperiment`, a
+`define` that changes only `status`, and `assign` or `logExposure` for a subject
+already stored keep working with them. The empty-identifier check runs first.
+
 ### `define`
 
 `define(ctx, key, opts) → Promise<{ created: boolean }>` (mutation)
@@ -95,10 +107,19 @@ one assignment throws `EXPERIMENT_LOCKED`: it would split the population across
 two randomizations. To re-randomize or reweight, define a new experiment key.
 
 **Validation.** Throws `ConvexError({ code: "INVALID_VARIANTS", reason })` for a
-malformed variant set: `reason` is `"empty"`, `"empty_key"`,
-`"non_positive_weight"` (with the variant `key`; weights must be positive and
-finite) or `"duplicate_key"` (with the `key`). An empty `scope` or `key` throws
-`INVALID_ARGUMENT`.
+malformed variant set: `reason` is `"empty"`, `"too_many"` (more than 100
+variants), `"empty_key"`, `"key_too_long"` (a variant key over 512 UTF-16 code
+units), `"non_positive_weight"` (with the variant `key`; weights must be positive
+and finite) or `"duplicate_key"` (with the `key`). An empty `scope` or `key`
+throws `INVALID_ARGUMENT`, and so does a new experiment whose `scope`, `key` or
+`salt` is over 512 UTF-16 code units.
+
+**Size limits on update.** A `define` that changes `variants` or `salt` of an
+existing experiment is checked as new data: at most 100 variants, variant keys
+and `salt` at most 512, even when it keeps a stored over-long value (so a
+reweight of a stored 101-variant experiment is rejected, and an experiment with
+assignments is locked anyway). A `define` that changes nothing, or only `status`,
+is never rejected for the length of stored values.
 
 ### `setStatus`
 
@@ -107,7 +128,8 @@ finite) or `"duplicate_key"` (with the `key`). An empty `scope` or `key` throws
 Move an experiment to `"draft"`, `"running"` or `"stopped"`. Returns `false`
 when no experiment exists for `(scope, key)` and `true` when it exists (setting
 the current status writes nothing). Stopping freezes new enrollment and leaves
-assignments, exposures and tallies intact.
+assignments, exposures and tallies intact. It applies no length limit, so an
+experiment stored with a `scope` or `key` longer than 512 can still change status.
 
 ### `assign`
 
@@ -121,6 +143,10 @@ Enroll `subjectRef` and return the sticky variant:
   call that first stored the assignment (and added 1 to the variant's
   `assigned` tally); later calls return the stored variant with `isNew: false`.
 
+A new assignment needs a `subjectRef` of at most 512 UTF-16 code units, otherwise
+`INVALID_ARGUMENT` and nothing is written. A subject stored earlier with a longer
+`subjectRef` still gets its stored variant.
+
 ### `logExposure`
 
 `logExposure(ctx, key, subjectRef, scope?) → Promise<ExposureOutcome>` (mutation)
@@ -130,7 +156,9 @@ Record that `subjectRef` was exposed, enrolling them first if needed, and return
 `running` (nothing is written). One exposure row is kept per subject (its
 `count` grows). The first exposure adds 1 to the variant's `subjects` and
 `exposures`; later ones add 1 to `exposures` only. There is no idempotency key,
-so a retried call counts again.
+so a retried call counts again. Enrolling a new subject needs a `subjectRef` of at
+most 512 UTF-16 code units (`INVALID_ARGUMENT`); a subject already stored with a
+longer one can still log exposures.
 
 ### `forgetSubject`
 
@@ -140,7 +168,8 @@ Delete the subject's assignment and exposure rows in one experiment and lower
 the variant tallies (`assigned`, `subjects`, `exposures`) to match. Returns
 `true` if any row was deleted. Works whatever the experiment's status. Loop over
 [`listExperiments`](#listexperiments) to erase a subject across a scope. A later
-`assign` or `logExposure` enrolls the subject again.
+`assign` or `logExposure` enrolls the subject again. It applies no length limit,
+so a subject stored with a `subjectRef` longer than 512 can be erased.
 
 ### `deleteExperiment`
 
@@ -156,6 +185,8 @@ another pass; otherwise it also deletes the definition. Returns the child rows
 removed by the first pass (the definition row is not counted). Safe on an absent
 experiment (returns `0`). The definition exists until the last pass, so a
 `running` experiment keeps enrolling during a multi-pass delete; stop it first.
+It applies no length limit, so an experiment stored with a `scope` or `key`
+longer than 512 can be deleted.
 
 ### `getExperiment`
 
@@ -220,7 +251,8 @@ function references.
 ### `DefineOptions`
 
 `{ scope?: string; salt?: string; status?: ExperimentStatus }`: per-call
-overrides for `define`. `salt` defaults to the experiment key. `status` is
+overrides for `define`. `salt` defaults to the experiment key and is at most 512
+UTF-16 code units in a new or changed definition. `status` is
 written on every `define` call, create or update; omitting it on a re-define
 resets the status to the client `defaultStatus` (see [`define`](#define)).
 
@@ -236,7 +268,8 @@ resets the status to the client `defaultStatus` (see [`define`](#define)).
 ### `Variant`
 
 `{ key: string; weight: number }`. `weight` is relative: the bucket width is
-`weight / sum(weights)`.
+`weight / sum(weights)`. In a new or changed variant set, `key` is at most 512
+UTF-16 code units and the set has at most 100 variants.
 
 ### `Assignment`
 
@@ -313,7 +346,7 @@ it applies, `key` for `INVALID_VARIANTS`).
 
 | Code                | Thrown by          | When                                                                                                                                                                                   |
 | ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_ARGUMENT`  | every mutation     | `scope`, `key`, or `subjectRef` (where taken) is an empty string.                                                                                                                      |
-| `INVALID_VARIANTS`  | `define`           | `reason`: `"empty"` (no variants), `"empty_key"` (a variant key is `""`), `"non_positive_weight"` (a weight is not positive and finite), `"duplicate_key"` (two variants share a key). |
+| `INVALID_ARGUMENT`  | every mutation     | `scope`, `key`, or `subjectRef` (where taken) is an empty string; or new data is over 512 UTF-16 code units: `define` with a new `scope` or `key`, or a new or changed `salt`; `assign` or `logExposure` with a new `subjectRef`. |
+| `INVALID_VARIANTS`  | `define`           | `reason`: `"empty"` (no variants), `"too_many"` (over 100 variants in a new or changed set), `"empty_key"` (a variant key is `""`), `"key_too_long"` (a variant key over 512 UTF-16 code units in a new or changed set), `"non_positive_weight"` (a weight is not positive and finite), `"duplicate_key"` (two variants share a key). |
 | `INVALID_BATCH`     | `deleteExperiment` | `batch` is not an integer in 1..500.                                                                                                                                                   |
 | `EXPERIMENT_LOCKED` | `define`           | `variants` or `salt` changed while the experiment has at least one assignment. Define a new experiment key to re-randomize.                                                            |

@@ -336,7 +336,10 @@ host with `error instanceof ConvexError` and read `error.data.code`.
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `INVALID_ARGUMENT`                                      | `scope must be non-empty` (or `key`, `subjectRef`)                                                        | A mutation got an empty `scope`, `key` or `subjectRef` string. Queries do not check this.                       | Pass non-empty strings; check the client `defaultScope` is not `""` |
 | `INVALID_VARIANTS` with `reason: "empty"`               | `an experiment needs at least one variant`                                                                | `define` got `variants: []`                                                                                     | Pass at least one variant                                           |
+| `INVALID_ARGUMENT`                                      | `scope must be at most 512 UTF-16 code units` (or `key`, `salt`, `subjectRef`)                            | New data over the limit: `define` with a new `scope` or `key`, or a new or changed `salt`; `assign` or `logExposure` with a new `subjectRef` | Keep identifiers within 512 UTF-16 code units (`string.length`; an emoji counts as 2) |
+| `INVALID_VARIANTS` with `reason: "too_many"`            | `an experiment has at most 100 variants`                                                                  | `define` got more than 100 variants in a new or changed set                                                     | Pass at most 100 variants                                           |
 | `INVALID_VARIANTS` with `reason: "empty_key"`           | `variant keys must be non-empty`                                                                          | A variant has `key: ""`                                                                                         | Give every variant a non-empty key                                  |
+| `INVALID_VARIANTS` with `reason: "key_too_long"`        | `variant keys must be at most 512 UTF-16 code units`                                                      | A variant key is over 512 UTF-16 code units in a new or changed set                                             | Shorten the variant key to at most 512                              |
 | `INVALID_VARIANTS` with `reason: "non_positive_weight"` | `variant "<key>" weight must be a positive finite number`                                                 | A weight is `0`, negative, `NaN` or `Infinity`                                                                  | Use positive finite weights (fractions are allowed)                 |
 | `INVALID_VARIANTS` with `reason: "duplicate_key"`       | `duplicate variant key "<key>"`                                                                           | Two variants share a key                                                                                        | Make variant keys unique                                            |
 | `INVALID_BATCH`                                         | `batch must be an integer between 1 and 500`                                                              | `deleteExperiment` got a `batch` that is not an integer in 1..500                                               | Omit `batch` (default 200) or pass an integer in 1..500             |
@@ -389,7 +392,21 @@ other errors of its own: absent experiments and wrong scopes return `null`,
 - Only mutations reject empty `scope`, `key` and `subjectRef` (`INVALID_ARGUMENT`).
   Queries do not validate them: `peek(ctx, key, "")` on a `running` experiment
   returns a real variant, the deterministic pick for the empty string.
-- The component sets no maximum length for keys, scopes or `subjectRef`.
+- New data is capped: `scope`, `key`, `salt`, `subjectRef` and each variant key are
+  at most 512 UTF-16 code units, and an experiment has at most 100 variants. The
+  length is JavaScript `string.length`, not characters and not UTF-8 bytes: an
+  emoji counts as 2, so 256 emoji pass and 256 emoji plus one letter do not.
+  Exactly 512 passes; 513 throws `INVALID_ARGUMENT` (or `INVALID_VARIANTS` with
+  `reason: "key_too_long"` or `"too_many"`). The caps apply to `define` (a new
+  experiment, or a changed `variants` or `salt`) and to `assign` and `logExposure`
+  for a subject with no stored assignment. Queries (including `peek`) do not
+  check length.
+- Data stored by 0.1.0 with a longer value stays readable. `setStatus`,
+  `forgetSubject`, `deleteExperiment`, a `define` that changes only `status`, and
+  `assign` or `logExposure` for a subject already stored keep working. A `define`
+  that changes `variants` or `salt` is checked as new data, even if it keeps the
+  old over-long value. For an existing experiment with a longer key or more than
+  100 variants, define a new shorter key.
 - Scopes are namespaces, not authorization. The component reads no auth.
 - Timestamps (`createdAt`, `assignedAt`) are server time in ms; no method accepts
   a caller timestamp.

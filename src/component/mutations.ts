@@ -3,7 +3,7 @@ import { api } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
 import { mutation } from "./_generated/server.js";
-import { pickVariant, type Variant } from "../shared.js";
+import { MAX_ID_LENGTH, MAX_VARIANTS, pickVariant, type Variant } from "../shared.js";
 import { assignResult, experimentStatus, exposureResult, variant } from "./validators.js";
 
 /** Reject empty identifiers: an empty scope/key/subjectRef would store a meaningless row. */
@@ -13,6 +13,43 @@ function assertNonEmpty(fields: Record<string, string>): void {
       throw new ConvexError({
         code: "INVALID_ARGUMENT",
         message: `${name} must be non-empty`,
+      });
+    }
+  }
+}
+
+/**
+ * Reject an identifier longer than `MAX_ID_LENGTH` UTF-16 code units (JavaScript
+ * `string.length`). Called only where new data is written, never on a path that
+ * reads, updates the status of, erases or deletes rows that already exist.
+ */
+function assertMaxLength(fields: Record<string, string>): void {
+  for (const [name, value] of Object.entries(fields)) {
+    if (value.length > MAX_ID_LENGTH) {
+      throw new ConvexError({
+        code: "INVALID_ARGUMENT",
+        message: `${name} must be at most ${MAX_ID_LENGTH} UTF-16 code units`,
+      });
+    }
+  }
+}
+
+/** Reject a variant set over `MAX_VARIANTS`, or with a variant key over `MAX_ID_LENGTH`, and a salt over it. */
+function assertDefinitionSize(variants: readonly Variant[], salt: string): void {
+  assertMaxLength({ salt });
+  if (variants.length > MAX_VARIANTS) {
+    throw new ConvexError({
+      code: "INVALID_VARIANTS",
+      reason: "too_many",
+      message: `an experiment has at most ${MAX_VARIANTS} variants`,
+    });
+  }
+  for (const candidate of variants) {
+    if (candidate.key.length > MAX_ID_LENGTH) {
+      throw new ConvexError({
+        code: "INVALID_VARIANTS",
+        reason: "key_too_long",
+        message: `variant keys must be at most ${MAX_ID_LENGTH} UTF-16 code units`,
       });
     }
   }
@@ -130,6 +167,7 @@ async function ensureAssignment(
   if (existing !== null) {
     return { variant: existing.variant, isNew: false };
   }
+  assertMaxLength({ subjectRef });
   const variantKey = pickVariant(experiment.variants, hashSalt(experiment), subjectRef);
   await ctx.db.insert("assignments", {
     scope: experiment.scope,
@@ -157,8 +195,15 @@ function variantsChanged(a: readonly Variant[], b: readonly Variant[]): boolean 
  * tallies. Status transitions (start/stop) are always allowed. To re-randomize or
  * reweight after enrollment, define a new experiment key.
  *
- * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `scope` or `key` is empty.
- * @throws `ConvexError({ code: "INVALID_VARIANTS", reason })` for a bad variant set.
+ * **Size limits (new data only):** a new experiment needs `scope`, `key` and `salt`
+ * of at most 512 UTF-16 code units; a new or changed variant set needs at most 100
+ * variants whose keys are each at most 512. An update that changes neither
+ * `variants` nor `salt` is never rejected for the length of existing values.
+ *
+ * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `scope` or `key` is empty,
+ *   or when `scope`, `key` or `salt` is over 512 UTF-16 code units (new data only).
+ * @throws `ConvexError({ code: "INVALID_VARIANTS", reason })` for a bad variant set;
+ *   `reason` is `too_many` (over 100) or `key_too_long` (a key over 512) for the caps.
  * @throws `ConvexError({ code: "EXPERIMENT_LOCKED" })` when `variants`/`salt` change
  *   after a subject has been assigned.
  */
@@ -181,6 +226,8 @@ export const define = mutation({
       )
       .unique();
     if (existing === null) {
+      assertMaxLength({ scope: args.scope, key: args.key });
+      assertDefinitionSize(args.variants, args.salt);
       await ctx.db.insert("experiments", {
         key: args.key,
         scope: args.scope,
@@ -194,6 +241,7 @@ export const define = mutation({
     const definitionChanged =
       variantsChanged(existing.variants, args.variants) || existing.salt !== args.salt;
     if (definitionChanged) {
+      assertDefinitionSize(args.variants, args.salt);
       const firstAssignment = await ctx.db
         .query("assignments")
         .withIndex("by_scope_experiment_subject", (q) =>
@@ -225,7 +273,8 @@ export const define = mutation({
  * Move an experiment to a new lifecycle `status`. Returns `false` when no
  * experiment exists for `(scope, key)`, `true` when it exists. Stopping an
  * experiment freezes enrollment (`assign` returns `{ variant: null }`) while
- * leaving recorded assignments and exposures intact.
+ * leaving recorded assignments and exposures intact. Applies no length limit, so
+ * an experiment stored with a longer `scope` or `key` can still change status.
  */
 export const setStatus = mutation({
   args: { scope: v.string(), key: v.string(), status: experimentStatus },
@@ -253,6 +302,10 @@ export const setStatus = mutation({
  * experiment is absent or not `running` (the host treats it as control). When
  * `running`, the first call deterministically picks and persists a variant
  * (`isNew: true`); later calls replay it (`isNew: false`). Time is server-sourced.
+ *
+ * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when an argument is empty, or
+ *   when a new assignment's `subjectRef` is over 512 UTF-16 code units. A stored
+ *   assignment with a longer `subjectRef` is still replayed.
  */
 export const assign = mutation({
   args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
@@ -284,6 +337,10 @@ export const assign = mutation({
  * or `logExposure` created it. Later exposures bump the row's `count` and the
  * tally's `exposures` only (deduped per subject). `{ variant: null }`
  * when the experiment is absent or not `running`. Time is server-sourced.
+ *
+ * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when an argument is empty, or
+ *   when enrolling a new subject whose `subjectRef` is over 512 UTF-16 code units.
+ *   A subject already stored with a longer `subjectRef` can still log exposures.
  */
 export const logExposure = mutation({
   args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
@@ -349,6 +406,7 @@ export const logExposure = mutation({
  * rows — decrementing the variant tallies accordingly. The GDPR right-to-erasure
  * primitive for a `subjectRef` that maps to a person. Returns `true` if anything
  * was deleted. Loop over `listExperiments` to erase a subject across a scope.
+ * Applies no length limit, so rows stored with a longer `subjectRef` can be erased.
  */
 export const forgetSubject = mutation({
   args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
@@ -398,7 +456,8 @@ export const forgetSubject = mutation({
  * exposure, and tally row. Bounded: removes up to `batch` rows per table per pass
  * and self-reschedules until the children are drained, then deletes the definition.
  * Idempotent and safe to call on an absent experiment. Returns the rows removed
- * this pass.
+ * this pass. Applies no length limit, so an experiment stored with a longer `scope`
+ * or `key` can be deleted.
  */
 export const deleteExperiment = mutation({
   args: { scope: v.string(), key: v.string(), batch: v.number() },

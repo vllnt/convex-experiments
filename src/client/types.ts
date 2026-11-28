@@ -2,7 +2,10 @@
 
 /** A weighted variant — an opaque variant key and its relative selection weight. */
 export interface Variant {
-  /** The host's opaque variant key (e.g. `"control"`, `"treatment"`). */
+  /**
+   * The host's opaque variant key (e.g. `"control"`, `"treatment"`). At most 512
+   * UTF-16 code units (JavaScript `string.length`) in a new or changed variant set.
+   */
   key: string;
   /** Relative selection weight; the bucket width is `weight / sum(weights)`. */
   weight: number;
@@ -24,7 +27,8 @@ export interface DefineOptions {
   /** Namespace for this experiment. Defaults to the client `defaultScope`. */
   scope?: string;
   /**
-   * Hash salt for deterministic assignment. Defaults to the experiment `key`.
+   * Hash salt for deterministic assignment. Defaults to the experiment `key`. At
+   * most 512 UTF-16 code units (JavaScript `string.length`) in a new or changed definition.
    * Fixed once any subject is assigned (changing it after enrollment throws
    * `EXPERIMENT_LOCKED`); to re-randomize, define a new experiment key.
    */
