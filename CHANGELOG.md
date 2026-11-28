@@ -48,8 +48,11 @@ All notable changes to this project are documented here. The format is based on
   one heading per export. `llms.txt` is the single LLM index; the generated `llms-full.txt` is gone.
 - Package metadata: `description` and `keywords` match the code, and `homepage` points at
   `https://oss.vllnt.com/packages/convex-experiments`.
-- Internal: CI, publishing, tests and dev tooling hardened and upgraded; no effect on the published
-  API.
+- Internal: CI, publishing, tests and dev tooling hardened and upgraded; the CI and publish
+  workflows install pnpm with Corepack instead of an outside action, the privacy guard pins its
+  GitHub actions to commit SHAs, the Renovate config is gone (dependency updates are a manual pass
+  under the 7-day rule), and `jsdom` and `@testing-library/react` are no longer dev dependencies (the
+  React hook tests render with `react-dom/server`); no effect on the published API.
 
 ### Removed
 

@@ -55,6 +55,12 @@ publishing and provenance; nothing is published from a local machine.
 - Stable (`@latest`): merge a PR that sets `package.json` `version` and adds a matching
   `## [X.Y.Z]` entry to `CHANGELOG.md`, then push the tag `vX.Y.Z` on that `main` commit.
 
+## Dependencies
+
+No bot proposes dependency updates. Updating dependencies is a manual pass by a maintainer under the
+7-day rule: `minimumReleaseAge` in `pnpm-workspace.yaml` blocks any version published less than
+seven days ago (`@vllnt/*` is excluded).
+
 ## Reporting Issues
 
 Use [GitHub Issues](https://github.com/vllnt/convex-experiments/issues). For security vulnerabilities,
