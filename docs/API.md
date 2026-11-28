@@ -298,7 +298,7 @@ Calls `t.registerComponent(name, schema, modules)` with the component's schema
 and modules. `t` is the host app's own `convexTest(hostSchema, modules)`
 instance, whatever its tables. The entry ships as TypeScript source and needs
 `convex-test` and Vite's `import.meta.glob` (for example through `vitest`).
-`convex-test` 0.0.72 and later require `convex >=1.46`, so on `convex` 1.45 use
+`convex-test` 0.0.72 and later require `convex ^1.46.0`, so on `convex` 1.45 use
 `convex-test` 0.0.71 or older.
 
 ### `ComponentApi`
