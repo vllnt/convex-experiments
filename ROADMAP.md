@@ -37,13 +37,12 @@ Implemented from the 2026-06-17 multi-perspective review (5 reviewers). Shipped 
 > (`results-and-significance`), the `./react` hooks built on `peek` (`reactive-read-surface`),
 > typed-variant generics, segmentation dimensions, and sharded-counter write-sharding for the tallies.
 
-## reactive-read-surface — `planned`
+## reactive-read-surface — `done`
 
-Optional `./react` tooling, decided by the front-tooling analysis once a real consumer needs a
-client-side variant read.
+Optional `./react` tooling, shipped in 0.1.0 as `@vllnt/convex-experiments/react`.
 
-- `reactive-read-surface.1` — `planned` — re-run the front-tooling usage analysis when the first consumer lands (server-only vs reactive display).
-- `reactive-read-surface.2` — `planned` — `useExperiment` / `useAssignment` hooks over re-exported host refs; render-tested + coverage-included; tree-shakeable optional peer deps.
+- `reactive-read-surface.1` — `done` — usage analysis settled on an optional `./react` entry (`react` is an optional peer dep; server-only hosts import nothing from it).
+- `reactive-read-surface.2` — `done` — `useVariant` (on `peek`), `useAssignment` and `useExperimentResults` hooks over re-exported host refs; render-tested + coverage-included.
 
 ## results-and-significance — `planned`
 
@@ -63,7 +62,8 @@ Beyond a single weighted split.
 
 ## first-stable-release — `blocked`
 
-Promote 0.1.0 (canary) to the first stable release.
+Promote 0.1.0 (canary) to the first stable release. Status: `0.1.0` and `0.2.0` are published, and
+`0.2.0` is the current npm `latest`; the 1.0.0 commitment below is still open.
 
 - `first-stable-release.1` — `blocked` — needs a real 2nd consumer to satisfy the hub Rule of Three (0.1.0 shipped as an owner-sanctioned override of the graduation hold).
-- `first-stable-release.2` — `blocked` — depends on `reactive-read-surface` + `results-and-significance` settling the public API before a 1.0.0 commitment.
+- `first-stable-release.2` — `blocked` — depends on `results-and-significance` settling the public API before a 1.0.0 commitment (`reactive-read-surface` is done).

@@ -185,6 +185,8 @@ another pass; otherwise it also deletes the definition. Returns the child rows
 removed by the first pass (the definition row is not counted). Safe on an absent
 experiment (returns `0`). The definition exists until the last pass, so a
 `running` experiment keeps enrolling during a multi-pass delete; stop it first.
+While passes are left, `define` for the key throws `EXPERIMENT_DELETING`, so a
+re-definition is never wiped by a pending pass.
 It applies no length limit, so an experiment stored with a `scope` or `key`
 longer than 512 can be deleted.
 
@@ -347,6 +349,7 @@ it applies, `key` for `INVALID_VARIANTS`).
 | Code                | Thrown by          | When                                                                                                                                                                                   |
 | ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `INVALID_ARGUMENT`  | every mutation     | `scope`, `key`, or `subjectRef` (where taken) is an empty string; or new data is over 512 UTF-16 code units: `define` with a new `scope` or `key`, or a new or changed `salt`; `assign` or `logExposure` with a new `subjectRef`. |
-| `INVALID_VARIANTS`  | `define`           | `reason`: `"empty"` (no variants), `"too_many"` (over 100 variants in a new or changed set), `"empty_key"` (a variant key is `""`), `"key_too_long"` (a variant key over 512 UTF-16 code units in a new or changed set), `"non_positive_weight"` (a weight is not positive and finite), `"duplicate_key"` (two variants share a key). |
+| `INVALID_VARIANTS`  | `define`           | `reason`: `"empty"` (no variants), `"too_many"` (over 100 variants in a new or changed set), `"empty_key"` (a variant key is `""`), `"key_too_long"` (a variant key over 512 UTF-16 code units in a new or changed set), `"non_positive_weight"` (a weight is not positive and finite), `"duplicate_key"` (two variants share a key), `"total_too_large"` (the weights add up to more than a finite number). |
 | `INVALID_BATCH`     | `deleteExperiment` | `batch` is not an integer in 1..500.                                                                                                                                                   |
+| `EXPERIMENT_DELETING` | `define`         | A multi-pass `deleteExperiment` for the key still has passes left. Define it again once `getExperiment` returns `null`, or use a new key. |
 | `EXPERIMENT_LOCKED` | `define`           | `variants` or `salt` changed while the experiment has at least one assignment. Define a new experiment key to re-randomize.                                                            |

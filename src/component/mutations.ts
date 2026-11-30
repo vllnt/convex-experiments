@@ -97,6 +97,14 @@ function validateVariants(variants: readonly Variant[]): void {
     }
     seen.add(candidate.key);
   }
+  // Each weight is finite, but their sum can still overflow and break pickVariant.
+  if (!isFinite(variants.reduce((total, candidate) => total + candidate.weight, 0))) {
+    throw new ConvexError({
+      code: "INVALID_VARIANTS",
+      reason: "total_too_large",
+      message: "the sum of the variant weights must be a finite number",
+    });
+  }
 }
 
 /**
@@ -203,9 +211,12 @@ function variantsChanged(a: readonly Variant[], b: readonly Variant[]): boolean 
  * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `scope` or `key` is empty,
  *   or when `scope`, `key` or `salt` is over 512 UTF-16 code units (new data only).
  * @throws `ConvexError({ code: "INVALID_VARIANTS", reason })` for a bad variant set;
- *   `reason` is `too_many` (over 100) or `key_too_long` (a key over 512) for the caps.
+ *   `reason` is `too_many` (over 100) or `key_too_long` (a key over 512) for the caps,
+ *   and `total_too_large` when the weights add up to more than a finite number.
  * @throws `ConvexError({ code: "EXPERIMENT_LOCKED" })` when `variants`/`salt` change
  *   after a subject has been assigned.
+ * @throws `ConvexError({ code: "EXPERIMENT_DELETING" })` while a multi-pass
+ *   `deleteExperiment` for the key is still running.
  */
 export const define = mutation({
   args: {
@@ -237,6 +248,13 @@ export const define = mutation({
         createdAt: Date.now(),
       });
       return { created: true };
+    }
+    if (existing.deleting === true) {
+      throw new ConvexError({
+        code: "EXPERIMENT_DELETING",
+        message:
+          "a deleteExperiment for this key is still running; define it again once getExperiment returns null",
+      });
     }
     const definitionChanged =
       variantsChanged(existing.variants, args.variants) || existing.salt !== args.salt;
@@ -455,6 +473,7 @@ export const forgetSubject = mutation({
  * Delete an experiment and all of its data — the definition, every assignment,
  * exposure, and tally row. Bounded: removes up to `batch` rows per table per pass
  * and self-reschedules until the children are drained, then deletes the definition.
+ * Until then the definition is marked `deleting`, so `define` refuses it.
  * Idempotent and safe to call on an absent experiment. Returns the rows removed
  * this pass. Applies no length limit, so an experiment stored with a longer `scope`
  * or `key` can be deleted.
@@ -505,7 +524,18 @@ export const deleteExperiment = mutation({
       assignments.length < args.batch &&
       exposures.length < args.batch &&
       tallies.length < args.batch;
+    const def = await ctx.db
+      .query("experiments")
+      .withIndex("by_scope_key", (q) =>
+        q.eq("scope", args.scope).eq("key", args.key),
+      )
+      .unique();
     if (!drained) {
+      // Mark the definition so `define` refuses it until the last pass deletes it;
+      // otherwise a re-definition would be wiped by the passes still pending.
+      if (def !== null && def.deleting !== true) {
+        await ctx.db.patch("experiments", def._id, { deleting: true });
+      }
       await ctx.scheduler.runAfter(0, api.mutations.deleteExperiment, {
         scope: args.scope,
         key: args.key,
@@ -513,12 +543,6 @@ export const deleteExperiment = mutation({
       });
       return removed;
     }
-    const def = await ctx.db
-      .query("experiments")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
     if (def !== null) {
       await ctx.db.delete("experiments", def._id);
     }

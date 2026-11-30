@@ -29,7 +29,7 @@ subject once. `results` reads maintained per-variant tallies (`assigned`,
 (`INVALID_ARGUMENT`; `INVALID_VARIANTS` with reason `key_too_long` or `too_many`);
 data stored with longer values stays readable and erasable. Invalid input throws
 `ConvexError` with `data.code` `INVALID_ARGUMENT`, `INVALID_VARIANTS` (with a
-`reason`), `INVALID_BATCH` or `EXPERIMENT_LOCKED`. The host owns auth, the
+`reason`), `INVALID_BATCH`, `EXPERIMENT_LOCKED` or `EXPERIMENT_DELETING`. The host owns auth, the
 outcome metric (in its own tables, joined on the variant), significance tests
 and release control; scopes are not authorization.
 

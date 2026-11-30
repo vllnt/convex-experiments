@@ -344,7 +344,9 @@ host with `error instanceof ConvexError` and read `error.data.code`.
 | `INVALID_VARIANTS` with `reason: "key_too_long"`        | `variant keys must be at most 512 UTF-16 code units`                                                      | A variant key is over 512 UTF-16 code units in a new or changed set                                             | Shorten the variant key to at most 512                              |
 | `INVALID_VARIANTS` with `reason: "non_positive_weight"` | `variant "<key>" weight must be a positive finite number`                                                 | A weight is `0`, negative, `NaN` or `Infinity`                                                                  | Use positive finite weights (fractions are allowed)                 |
 | `INVALID_VARIANTS` with `reason: "duplicate_key"`       | `duplicate variant key "<key>"`                                                                           | Two variants share a key                                                                                        | Make variant keys unique                                            |
+| `INVALID_VARIANTS` with `reason: "total_too_large"`     | `the sum of the variant weights must be a finite number`                                                  | The weights are each finite but add up to `Infinity` (for example two weights of `1e308`)                       | Use smaller weights; only their ratios matter                       |
 | `INVALID_BATCH`                                         | `batch must be an integer between 1 and 500`                                                              | `deleteExperiment` got a `batch` that is not an integer in 1..500                                               | Omit `batch` (default 200) or pass an integer in 1..500             |
+| `EXPERIMENT_DELETING`                                   | `a deleteExperiment for this key is still running; define it again once getExperiment returns null`       | `define` was called while a multi-pass `deleteExperiment` for the same key had passes left                      | Wait until `getExperiment` returns `null`, or use a new key         |
 | `EXPERIMENT_LOCKED`                                     | `variants and salt are immutable once subjects are assigned; define a new experiment key to re-randomize` | `define` changed `variants` (keys, weights or order) or `salt` while the experiment has at least one assignment | Define a new experiment key; status-only changes are always allowed |
 | `Error` (no code)                                       | `pickVariant requires at least one variant`                                                               | Internal guard. Not reachable through the public API: `define` rejects an empty variant set first               | None needed                                                         |
 
@@ -385,6 +387,8 @@ other errors of its own: absent experiments and wrong scopes return `null`,
   integer 1..500) and reschedules itself until done. It returns only the first
   pass's count and does not count the definition row. The definition stays until
   the last pass, so a `running` experiment keeps enrolling meanwhile: stop it first.
+  While passes are left, `define` for that key throws `EXPERIMENT_DELETING`
+  instead of updating a definition the next pass would delete.
 - `listExperiments` and `results` are not paginated. `listExperiments` reads
   every experiment in the scope; calls that omit `scope` use the client
   `defaultScope` (`"global"`), never all scopes. Rows come back in creation

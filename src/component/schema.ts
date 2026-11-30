@@ -26,6 +26,8 @@ export default defineSchema({
     variants: v.array(variant),
     salt: v.string(),
     createdAt: v.number(),
+    /** Set by a multi-pass `deleteExperiment` until its last pass deletes the row. */
+    deleting: v.optional(v.boolean()),
   })
     .index("by_scope_key", ["scope", "key"])
     .index("by_scope", ["scope"]),
