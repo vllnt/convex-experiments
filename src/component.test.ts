@@ -487,6 +487,24 @@ describe("experiments component — deleteExperiment passes", () => {
     expect(await t.query(api.queries.getExperiment, { scope: "s", key: "exp" })).toMatchObject({ salt: "exp-v2" });
   });
 
+  test("calling deleteExperiment again clears a key whose delete passes stopped", async () => {
+    const t = setup();
+    await define(t, "exp");
+    await t.mutation(api.mutations.assign, subject("u1"));
+    // A delete whose scheduled passes never ran: the definition is left marked.
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("experiments").first();
+      await ctx.db.patch("experiments", row!._id, { deleting: true });
+    });
+    const redefine = { scope: "s", key: "exp", variants: TWO_EVEN, salt: "exp-v2", status: "running" } as const;
+    expect(await errorData(t.mutation(api.mutations.define, redefine))).toMatchObject({
+      code: "EXPERIMENT_DELETING",
+    });
+    await t.mutation(api.mutations.deleteExperiment, { scope: "s", key: "exp", batch: 10 });
+    expect(await tables(t)).toEqual(EMPTY);
+    expect(await t.mutation(api.mutations.define, redefine)).toEqual({ created: true });
+  });
+
   test("a delete that finishes in one pass lets define create the key again at once", async () => {
     const t = setup();
     await define(t, "exp");
