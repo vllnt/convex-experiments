@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `define` rejects variant weights whose sum overflows to `Infinity` (`INVALID_VARIANTS`, reason `total_too_large`); before, every subject went to the last variant. Re-running `define` with an already stored overflowing set now throws too; `setStatus` still works on it.
+- `define` throws `EXPERIMENT_DELETING` while a multi-pass `deleteExperiment` for the same key is still running; before, it updated the old definition and the pending passes then deleted it and its new data. If the passes stop for good, call `deleteExperiment` again to finish.
+- ROADMAP marks the shipped `./react` hooks as done and states the current release.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

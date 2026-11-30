@@ -316,6 +316,14 @@ describe("experiments component — INVALID_VARIANTS data", () => {
     ["weight NaN", [{ key: "a", weight: Number.NaN }], { reason: "non_positive_weight", key: "a" }],
     ["weight Infinity", [{ key: "a", weight: Infinity }], { reason: "non_positive_weight", key: "a" }],
     [
+      "weights whose sum overflows",
+      [
+        { key: "a", weight: 1e308 },
+        { key: "b", weight: 1e308 },
+      ],
+      { reason: "total_too_large" },
+    ],
+    [
       "a duplicate key",
       [
         { key: "a", weight: 1 },
@@ -459,6 +467,54 @@ describe("experiments component — deleteExperiment passes", () => {
     expect(late.variant).not.toBeNull();
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await tables(t)).toEqual(EMPTY);
+  });
+
+  test("define refuses a key whose multi-pass delete is still running, then works after it", async () => {
+    const t = setup();
+    await define(t, "exp");
+    for (const s of ["u1", "u2"]) {
+      await t.mutation(api.mutations.assign, subject(s));
+    }
+    await t.mutation(api.mutations.deleteExperiment, { scope: "s", key: "exp", batch: 2 });
+    const redefine = { scope: "s", key: "exp", variants: TWO_EVEN, salt: "exp-v2", status: "running" } as const;
+    expect(await errorData(t.mutation(api.mutations.define, redefine))).toMatchObject({
+      code: "EXPERIMENT_DELETING",
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await tables(t)).toEqual(EMPTY);
+    expect(await t.mutation(api.mutations.define, redefine)).toEqual({ created: true });
+    await t.mutation(api.mutations.assign, subject("u3"));
+    expect(await t.query(api.queries.getExperiment, { scope: "s", key: "exp" })).toMatchObject({ salt: "exp-v2" });
+  });
+
+  test("calling deleteExperiment again clears a key whose delete passes stopped", async () => {
+    const t = setup();
+    await define(t, "exp");
+    await t.mutation(api.mutations.assign, subject("u1"));
+    // A delete whose scheduled passes never ran: the definition is left marked.
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query("experiments").first();
+      await ctx.db.patch("experiments", row!._id, { deleting: true });
+    });
+    const redefine = { scope: "s", key: "exp", variants: TWO_EVEN, salt: "exp-v2", status: "running" } as const;
+    expect(await errorData(t.mutation(api.mutations.define, redefine))).toMatchObject({
+      code: "EXPERIMENT_DELETING",
+    });
+    await t.mutation(api.mutations.deleteExperiment, { scope: "s", key: "exp", batch: 10 });
+    expect(await tables(t)).toEqual(EMPTY);
+    expect(await t.mutation(api.mutations.define, redefine)).toEqual({ created: true });
+  });
+
+  test("a delete that finishes in one pass lets define create the key again at once", async () => {
+    const t = setup();
+    await define(t, "exp");
+    await t.mutation(api.mutations.assign, subject("u1"));
+    await t.mutation(api.mutations.deleteExperiment, { scope: "s", key: "exp", batch: 10 });
+    expect(
+      await t.mutation(api.mutations.define, {
+        scope: "s", key: "exp", variants: TWO_EVEN, salt: "exp-v2", status: "running",
+      }),
+    ).toEqual({ created: true });
   });
 
   test("deleting a key in one scope leaves the same key in another scope", async () => {

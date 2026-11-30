@@ -165,7 +165,9 @@ export class Experiments {
    * is assigned (throws `EXPERIMENT_LOCKED`). A new experiment needs `scope`, `key`
    * and `salt` of at most 512 UTF-16 code units (`INVALID_ARGUMENT`); a new or
    * changed variant set needs at most 100 variants (`INVALID_VARIANTS`, reason
-   * `too_many`) with keys of at most 512 (`key_too_long`).
+   * `too_many`) with keys of at most 512 (`key_too_long`), and weights whose sum is
+   * finite (`total_too_large`). Throws `EXPERIMENT_DELETING` while a multi-pass
+   * `deleteExperiment` for the key is still running.
    */
   define(
     ctx: RunMutationCtx,
@@ -327,7 +329,8 @@ export class Experiments {
   /**
    * Delete an experiment and all of its data (definition, assignments, exposures,
    * tallies). Bounded + self-rescheduling; returns the rows removed by this first
-   * pass (the definition row is not counted).
+   * pass (the definition row is not counted). While passes are left, `define`
+   * for the key throws `EXPERIMENT_DELETING`.
    * Idempotent and safe on an absent experiment.
    */
   deleteExperiment(

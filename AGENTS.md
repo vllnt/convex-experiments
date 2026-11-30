@@ -52,7 +52,8 @@ src/
 
 Sandboxed tables, all keyed by `(scope, experimentKey, …)`, no host tables touched:
 
-- `experiments`    — the definition (`variants`, weights, `status`, `salt`), unique per `(scope, key)`.
+- `experiments`    — the definition (`variants`, weights, `status`, `salt`, and `deleting` while a
+  multi-pass `deleteExperiment` runs), unique per `(scope, key)`.
 - `assignments`    — a subject's sticky variant, persisted on first `assign`.
 - `exposures`      — a deduped per-subject exposure row (one row per subject; `count` bumps).
 - `variantTallies` — one row per `(scope, experiment, variant)` holding running `assigned` /
@@ -173,7 +174,7 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 | Public API (define/setStatus/assign/logExposure/forgetSubject/deleteExperiment/getExperiment/listExperiments/getAssignment/peek/results) | README `## API` table, `docs/API.md` heading per export, `llms.txt` context |
 | Config options / defaults (`defaultScope`, `defaultStatus`, `salt`, delete batch) | README `## Limits and gotchas`, `docs/API.md` `Experiments` section |
 | Schema / tables / indexes | this file (Architecture: the tree and the table list) |
-| Error codes, reasons, messages (`INVALID_ARGUMENT`, `INVALID_VARIANTS`, `INVALID_BATCH`, `EXPERIMENT_LOCKED`) | README `## Errors and fixes`, `docs/API.md` → `## Error codes` table |
+| Error codes, reasons, messages (`INVALID_ARGUMENT`, `INVALID_VARIANTS`, `INVALID_BATCH`, `EXPERIMENT_LOCKED`, `EXPERIMENT_DELETING`) | README `## Errors and fixes`, `docs/API.md` → `## Error codes` table |
 | `peerDependencies.convex` version | `llms.txt` context line (`convex@^X.Y.Z`), `docs/API.md` Compatibility line, README `## Compatibility` |
 | Assignment / exposure / tally semantics | `docs/API.md`, Key design decisions above |
 | Any change | `pnpm generate:llms`, then `pnpm build && pnpm test:package` (runs `scripts/check-docs.mjs`, the CI-enforced docs contract) |
