@@ -1,8 +1,8 @@
 import { ConvexError, v } from "convex/values";
-import { api } from "./_generated/api.js";
-import type { Doc } from "./_generated/dataModel.js";
+import { internal } from "./_generated/api.js";
+import type { Doc, Id } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
-import { mutation } from "./_generated/server.js";
+import { internalMutation, mutation } from "./_generated/server.js";
 import { MAX_ID_LENGTH, MAX_VARIANTS, pickVariant, type Variant } from "../shared.js";
 import { assignResult, experimentStatus, exposureResult, variant } from "./validators.js";
 
@@ -489,63 +489,99 @@ export const deleteExperiment = mutation({
         message: "batch must be an integer between 1 and 500",
       });
     }
-    let removed = 0;
-    const assignments = await ctx.db
-      .query("assignments")
-      .withIndex("by_scope_experiment_subject", (q) =>
-        q.eq("scope", args.scope).eq("experimentKey", args.key),
-      )
-      .take(args.batch);
-    for (const row of assignments) {
-      await ctx.db.delete("assignments", row._id);
-      removed++;
-    }
-    const exposures = await ctx.db
-      .query("exposures")
-      .withIndex("by_scope_experiment", (q) =>
-        q.eq("scope", args.scope).eq("experimentKey", args.key),
-      )
-      .take(args.batch);
-    for (const row of exposures) {
-      await ctx.db.delete("exposures", row._id);
-      removed++;
-    }
-    const tallies = await ctx.db
-      .query("variantTallies")
-      .withIndex("by_scope_experiment", (q) =>
-        q.eq("scope", args.scope).eq("experimentKey", args.key),
-      )
-      .take(args.batch);
-    for (const row of tallies) {
-      await ctx.db.delete("variantTallies", row._id);
-      removed++;
-    }
-    const drained =
-      assignments.length < args.batch &&
-      exposures.length < args.batch &&
-      tallies.length < args.batch;
-    const def = await ctx.db
-      .query("experiments")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
-    if (!drained) {
-      // Mark the definition so `define` refuses it until the last pass deletes it;
-      // otherwise a re-definition would be wiped by the passes still pending.
-      if (def !== null && def.deleting !== true) {
-        await ctx.db.patch("experiments", def._id, { deleting: true });
-      }
-      await ctx.scheduler.runAfter(0, api.mutations.deleteExperiment, {
-        scope: args.scope,
-        key: args.key,
-        batch: args.batch,
-      });
-      return removed;
-    }
-    if (def !== null) {
-      await ctx.db.delete("experiments", def._id);
-    }
-    return removed;
+    return await deletePass(ctx, args);
   },
 });
+
+/**
+ * A rescheduled `deleteExperiment` pass, pinned to the definition the delete
+ * started on (`experimentId`, or `null` when there was none). It does nothing when
+ * the `(scope, key)` row is no longer that definition: another chain finished the
+ * delete, and a newer definition (with its own data) must not be touched.
+ */
+export const deleteExperimentPass = internalMutation({
+  args: {
+    scope: v.string(),
+    key: v.string(),
+    batch: v.number(),
+    experimentId: v.union(v.id("experiments"), v.null()),
+  },
+  returns: v.number(),
+  handler: async (ctx, args) => deletePass(ctx, args, args.experimentId),
+});
+
+/**
+ * One delete pass. `pinned` is the definition id a rescheduled pass belongs to
+ * (`undefined` for the host's call, which deletes whatever the key holds now).
+ */
+async function deletePass(
+  ctx: MutationCtx,
+  args: { scope: string; key: string; batch: number },
+  pinned?: Id<"experiments"> | null,
+): Promise<number> {
+  const def = await ctx.db
+    .query("experiments")
+    .withIndex("by_scope_key", (q) =>
+      q.eq("scope", args.scope).eq("key", args.key),
+    )
+    .unique();
+  const current = def === null ? null : def._id;
+  if (pinned !== undefined && pinned !== current) {
+    return 0;
+  }
+  let removed = 0;
+  const assignments = await ctx.db
+    .query("assignments")
+    .withIndex("by_scope_experiment_subject", (q) =>
+      q.eq("scope", args.scope).eq("experimentKey", args.key),
+    )
+    .take(args.batch);
+  for (const row of assignments) {
+    await ctx.db.delete("assignments", row._id);
+    removed++;
+  }
+  const exposures = await ctx.db
+    .query("exposures")
+    .withIndex("by_scope_experiment", (q) =>
+      q.eq("scope", args.scope).eq("experimentKey", args.key),
+    )
+    .take(args.batch);
+  for (const row of exposures) {
+    await ctx.db.delete("exposures", row._id);
+    removed++;
+  }
+  const tallies = await ctx.db
+    .query("variantTallies")
+    .withIndex("by_scope_experiment", (q) =>
+      q.eq("scope", args.scope).eq("experimentKey", args.key),
+    )
+    .take(args.batch);
+  for (const row of tallies) {
+    await ctx.db.delete("variantTallies", row._id);
+    removed++;
+  }
+  const drained =
+    assignments.length < args.batch &&
+    exposures.length < args.batch &&
+    tallies.length < args.batch;
+  if (!drained) {
+    // Mark the definition so `define` refuses it until the last pass deletes it;
+    // otherwise a re-definition would be wiped by the passes still pending.
+    if (def !== null && def.deleting !== true) {
+      await ctx.db.patch("experiments", def._id, { deleting: true });
+    }
+    // Pin the next pass to this definition, so a pass left over from a second
+    // chain never deletes a definition created after this one is gone.
+    await ctx.scheduler.runAfter(0, internal.mutations.deleteExperimentPass, {
+      scope: args.scope,
+      key: args.key,
+      batch: args.batch,
+      experimentId: current,
+    });
+    return removed;
+  }
+  if (def !== null) {
+    await ctx.db.delete("experiments", def._id);
+  }
+  return removed;
+}

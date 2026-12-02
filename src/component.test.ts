@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "./component/_generated/api.js";
+import { api, internal } from "./component/_generated/api.js";
 import schema from "./component/schema.js";
 import { MAX_ID_LENGTH, MAX_VARIANTS } from "./shared.js";
 
@@ -515,6 +515,46 @@ describe("experiments component — deleteExperiment passes", () => {
         scope: "s", key: "exp", variants: TWO_EVEN, salt: "exp-v2", status: "running",
       }),
     ).toEqual({ created: true });
+  });
+
+  test("a second delete's leftover pass does not delete a definition created after the first finished", async () => {
+    const t = setup();
+    await define(t, "exp");
+    for (const s of ["u1", "u2", "u3"]) {
+      await t.mutation(api.mutations.assign, subject(s));
+    }
+    // Delete sent twice (a retry or a double click): each call starts its own chain of passes.
+    await t.mutation(api.mutations.deleteExperiment, { scope: "s", key: "exp", batch: 1 });
+    await t.mutation(api.mutations.deleteExperiment, { scope: "s", key: "exp", batch: 1 });
+    // One chain finishes and deletes the definition; the other still has a pass pending.
+    vi.runAllTimers();
+    await t.finishInProgressScheduledFunctions();
+    expect(await t.query(api.queries.getExperiment, { scope: "s", key: "exp" })).toBeNull();
+    const redefine = { scope: "s", key: "exp", variants: TWO_EVEN, salt: "exp-v2", status: "running" } as const;
+    expect(await t.mutation(api.mutations.define, redefine)).toEqual({ created: true });
+    await t.mutation(api.mutations.assign, subject("u4"));
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.query(api.queries.getExperiment, { scope: "s", key: "exp" })).toMatchObject({ salt: "exp-v2" });
+    expect(await t.query(api.queries.getAssignment, { scope: "s", key: "exp", subjectRef: "u4" })).not.toBeNull();
+  });
+
+  test("a pass pinned to another definition, or to none, leaves the current one and its data alone", async () => {
+    const t = setup();
+    await define(t, "old");
+    const staleId = await t.run(async (ctx) => {
+      const row = await ctx.db.query("experiments").first();
+      await ctx.db.delete("experiments", row!._id);
+      return row!._id;
+    });
+    await define(t, "exp");
+    await t.mutation(api.mutations.assign, subject("u1"));
+    for (const experimentId of [staleId, null]) {
+      expect(
+        await t.mutation(internal.mutations.deleteExperimentPass, { scope: "s", key: "exp", batch: 10, experimentId }),
+      ).toBe(0);
+    }
+    expect(await t.query(api.queries.getExperiment, { scope: "s", key: "exp" })).not.toBeNull();
+    expect(await t.query(api.queries.getAssignment, { scope: "s", key: "exp", subjectRef: "u1" })).not.toBeNull();
   });
 
   test("deleting a key in one scope leaves the same key in another scope", async () => {

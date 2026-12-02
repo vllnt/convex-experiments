@@ -185,8 +185,11 @@ another pass; otherwise it also deletes the definition. Returns the child rows
 removed by the first pass (the definition row is not counted). Safe on an absent
 experiment (returns `0`). The definition exists until the last pass, so a
 `running` experiment keeps enrolling during a multi-pass delete; stop it first.
-While passes are left, `define` for the key throws `EXPERIMENT_DELETING`, so a
-re-definition is never wiped by a pending pass. If the passes stop for good (for
+While passes are left, `define` for the key throws `EXPERIMENT_DELETING`. Each
+scheduled pass is pinned to the definition it started on and does nothing once
+that definition is gone, so a pass left over from a second `deleteExperiment`
+call never deletes a definition (or its data) created after the delete finished.
+If the passes stop for good (for
 example a pass keeps failing), the key stays marked; call `deleteExperiment` again
 to finish the delete.
 It applies no length limit, so an experiment stored with a `scope` or `key`

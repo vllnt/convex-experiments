@@ -388,8 +388,10 @@ other errors of its own: absent experiments and wrong scopes return `null`,
   pass's count and does not count the definition row. The definition stays until
   the last pass, so a `running` experiment keeps enrolling meanwhile: stop it first.
   While passes are left, `define` for that key throws `EXPERIMENT_DELETING`
-  instead of updating a definition the next pass would delete. If the passes
-  stop for good, the key stays marked: call `deleteExperiment` again to finish.
+  instead of updating a definition the next pass would delete. Each scheduled
+  pass is pinned to the definition it started on, so a pass left over from a
+  second `deleteExperiment` call never deletes a newer definition of the key. If
+  the passes stop for good, the key stays marked: call `deleteExperiment` again to finish.
 - `listExperiments` and `results` are not paginated. `listExperiments` reads
   every experiment in the scope; calls that omit `scope` use the client
   `defaultScope` (`"global"`), never all scopes. Rows come back in creation

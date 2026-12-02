@@ -62,8 +62,8 @@ Beyond a single weighted split.
 
 ## first-stable-release — `blocked`
 
-Promote 0.1.0 (canary) to the first stable release. Status: `0.1.0` and `0.2.0` are published, and
-`0.2.0` is the current npm `latest`; the 1.0.0 commitment below is still open.
+Promote 0.1.0 (canary) to the first stable release. Status: 0.x releases are published to npm (see
+`CHANGELOG.md` for the latest); the 1.0.0 commitment below is still open.
 
 - `first-stable-release.1` — `blocked` — needs a real 2nd consumer to satisfy the hub Rule of Three (0.1.0 shipped as an owner-sanctioned override of the graduation hold).
 - `first-stable-release.2` — `blocked` — depends on `results-and-significance` settling the public API before a 1.0.0 commitment (`reactive-read-surface` is done).
