@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- `define` rejects variant weights whose sum overflows to `Infinity` (`INVALID_VARIANTS`, reason `total_too_large`); before, every subject went to the last variant. Re-running `define` with an already stored overflowing set now throws too; `setStatus` still works on it.
+- `define` rejects variant weights whose sum overflows to `Infinity` (`INVALID_VARIANTS`, reason `total_too_large`); before, every subject went to the last variant. Re-running `define` with an already stored overflowing set now throws too; `setStatus` still works on it, and `assign` still sends every subject to its last variant until you define a new experiment key to replace it.
 - `define` throws `EXPERIMENT_DELETING` while a multi-pass `deleteExperiment` for the same key is still running; before, it updated the old definition and the pending passes then deleted it and its new data. If the passes stop for good, call `deleteExperiment` again to finish. Rollback: this adds an optional `deleting` field to the experiments table, so deploying 0.2.0 again fails Convex schema validation while any experiment still has it set; finish pending deletes first.
 - `deleteExperiment` called twice (for example a retry or a double click) no longer lets a pass left over from the second call delete a definition created after the first call finished, along with that definition's data. Each scheduled pass is now pinned to the definition it started on and does nothing once that definition is gone or replaced.
 - ROADMAP marks the shipped `./react` hooks as done, and its release status no longer names a version that goes stale with each release.

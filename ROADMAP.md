@@ -12,7 +12,7 @@ This component's own roadmap. Phases are immutable kebab-case **outcome slugs**;
 
 ## ship-core-assignment — `done`
 
-Deterministic sticky assignment + deduped exposure, shipped at 0.1.0 (canary).
+Deterministic sticky assignment + deduped exposure, shipped in 0.1.0.
 
 - `ship-core-assignment.1` — `done` — `define` / `setStatus` lifecycle (`draft → running → stopped`), `INVALID_VARIANTS` validation.
 - `ship-core-assignment.2` — `done` — deterministic weighted assignment (`fnv1a` + `pickVariant`), sticky pre-persistence, persisted on first `assign`.
@@ -23,7 +23,7 @@ Deterministic sticky assignment + deduped exposure, shipped at 0.1.0 (canary).
 
 ## harden-correctness — `done`
 
-Implemented from the 2026-06-17 multi-perspective review (5 reviewers). Shipped at 0.1.0 (canary),
+Implemented from the 2026-06-17 multi-perspective review (5 reviewers). Shipped in 0.1.0,
 100% coverage maintained.
 
 - `harden-correctness.1` — `done` — **`EXPERIMENT_LOCKED` guard**: `variants`/`salt` immutable once a subject is assigned (removed the false "change salt to re-randomize" claim that silently split the population).
@@ -62,7 +62,7 @@ Beyond a single weighted split.
 
 ## first-stable-release — `blocked`
 
-Promote 0.1.0 (canary) to the first stable release. Status: 0.x releases are published to npm (see
+Commit to a stable 1.0.0 API. Status: 0.x releases are published to npm (see
 `CHANGELOG.md` for the latest); the 1.0.0 commitment below is still open.
 
 - `first-stable-release.1` — `blocked` — needs a real 2nd consumer to satisfy the hub Rule of Three (0.1.0 shipped as an owner-sanctioned override of the graduation hold).
