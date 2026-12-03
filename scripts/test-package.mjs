@@ -190,6 +190,8 @@ try {
   write(
     "package.json",
     JSON.stringify({
+      // Corepack then runs the repo's pnpm here too, not the newest release.
+      packageManager: pkg.packageManager,
       private: true,
       type: "module",
       dependencies,
