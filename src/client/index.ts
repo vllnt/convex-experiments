@@ -3,6 +3,13 @@ import type {
   FunctionReference,
   FunctionReturnType,
 } from "convex/server";
+
+import {
+  DEFAULT_DELETE_BATCH,
+  DEFAULT_SCOPE,
+  DEFAULT_STATUS,
+} from "../shared.js";
+
 import type {
   Assignment,
   AssignOutcome,
@@ -14,63 +21,69 @@ import type {
   Variant,
   VariantResult,
 } from "./types.js";
-import { DEFAULT_DELETE_BATCH, DEFAULT_SCOPE, DEFAULT_STATUS } from "../shared.js";
 
 /**
  * The experiments component's function references, as exposed on the host via
  * `components.experiments`. All values are concrete (no opaque host data), so the
  * client is fully typed end to end — there is no generic to narrow.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; a type alias would drop declaration merging for consumers
 export interface ExperimentsComponent {
   mutations: {
+    assign: FunctionReference<
+      "mutation",
+      "internal",
+      { key: string; scope: string; subjectRef: string },
+      AssignOutcome
+    >;
     define: FunctionReference<
       "mutation",
       "internal",
       {
-        scope: string;
         key: string;
-        variants: Variant[];
         salt: string;
+        scope: string;
         status: ExperimentStatus;
+        variants: Variant[];
       },
       { created: boolean }
-    >;
-    setStatus: FunctionReference<
-      "mutation",
-      "internal",
-      { scope: string; key: string; status: ExperimentStatus },
-      boolean
-    >;
-    assign: FunctionReference<
-      "mutation",
-      "internal",
-      { scope: string; key: string; subjectRef: string },
-      AssignOutcome
-    >;
-    logExposure: FunctionReference<
-      "mutation",
-      "internal",
-      { scope: string; key: string; subjectRef: string },
-      ExposureOutcome
-    >;
-    forgetSubject: FunctionReference<
-      "mutation",
-      "internal",
-      { scope: string; key: string; subjectRef: string },
-      boolean
     >;
     deleteExperiment: FunctionReference<
       "mutation",
       "internal",
-      { scope: string; key: string; batch: number },
+      { batch: number; key: string; scope: string },
       number
+    >;
+    forgetSubject: FunctionReference<
+      "mutation",
+      "internal",
+      { key: string; scope: string; subjectRef: string },
+      boolean
+    >;
+    logExposure: FunctionReference<
+      "mutation",
+      "internal",
+      { key: string; scope: string; subjectRef: string },
+      ExposureOutcome
+    >;
+    setStatus: FunctionReference<
+      "mutation",
+      "internal",
+      { key: string; scope: string; status: ExperimentStatus },
+      boolean
     >;
   };
   queries: {
+    getAssignment: FunctionReference<
+      "query",
+      "internal",
+      { key: string; scope: string; subjectRef: string },
+      Assignment | null
+    >;
     getExperiment: FunctionReference<
       "query",
       "internal",
-      { scope: string; key: string },
+      { key: string; scope: string },
       ExperimentDefinition | null
     >;
     listExperiments: FunctionReference<
@@ -79,40 +92,34 @@ export interface ExperimentsComponent {
       { scope: string; status?: ExperimentStatus },
       ExperimentDefinition[]
     >;
-    getAssignment: FunctionReference<
-      "query",
-      "internal",
-      { scope: string; key: string; subjectRef: string },
-      Assignment | null
-    >;
     peek: FunctionReference<
       "query",
       "internal",
-      { scope: string; key: string; subjectRef: string },
+      { key: string; scope: string; subjectRef: string },
       ExposureOutcome
     >;
     results: FunctionReference<
       "query",
       "internal",
-      { scope: string; key: string },
+      { key: string; scope: string },
       VariantResult[]
     >;
   };
 }
 
-interface RunQueryCtx {
-  runQuery<Q extends FunctionReference<"query", "internal">>(
-    reference: Q,
-    args: FunctionArgs<Q>,
-  ): Promise<FunctionReturnType<Q>>;
-}
+type RunQueryCtx = {
+  runQuery<TQuery extends FunctionReference<"query", "internal">>(
+    reference: TQuery,
+    args: FunctionArgs<TQuery>,
+  ): Promise<FunctionReturnType<TQuery>>;
+};
 
-interface RunMutationCtx {
-  runMutation<M extends FunctionReference<"mutation", "internal">>(
-    reference: M,
-    args: FunctionArgs<M>,
-  ): Promise<FunctionReturnType<M>>;
-}
+type RunMutationCtx = {
+  runMutation<TMutation extends FunctionReference<"mutation", "internal">>(
+    reference: TMutation,
+    args: FunctionArgs<TMutation>,
+  ): Promise<FunctionReturnType<TMutation>>;
+};
 
 /**
  * Host-side client for the experiments component: define weighted experiments,
@@ -150,7 +157,7 @@ export class Experiments {
     options: ExperimentsOptions = {},
   ) {
     this.defaultScope = options.defaultScope ?? DEFAULT_SCOPE;
-    this.defaultStatus = options.defaultStatus ?? (DEFAULT_STATUS as "running");
+    this.defaultStatus = options.defaultStatus ?? DEFAULT_STATUS;
   }
 
   private scopeOf(scope: string | undefined): string {
@@ -172,18 +179,20 @@ export class Experiments {
   define(
     ctx: RunMutationCtx,
     key: string,
-    opts: DefineOptions & { variants: Variant[] },
+    options: DefineOptions & { variants: Variant[] },
   ): Promise<{ created: boolean }> {
     return ctx.runMutation(this.component.mutations.define, {
-      scope: this.scopeOf(opts.scope),
       key,
-      variants: opts.variants,
-      salt: opts.salt ?? key,
-      status: opts.status ?? this.defaultStatus,
+      salt: options.salt ?? key,
+      scope: this.scopeOf(options.scope),
+      status: options.status ?? this.defaultStatus,
+      variants: options.variants,
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- published TSDoc ships in the .d.ts; keep main's wording
   /** Move an experiment to a new lifecycle status. Returns `false` if it is absent. */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   setStatus(
     ctx: RunMutationCtx,
     key: string,
@@ -191,8 +200,8 @@ export class Experiments {
     scope?: string,
   ): Promise<boolean> {
     return ctx.runMutation(this.component.mutations.setStatus, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
       status,
     });
   }
@@ -203,6 +212,7 @@ export class Experiments {
    * true only on the first persisting call. Throws `INVALID_ARGUMENT` for a new
    * subject whose `subjectRef` is over 512 UTF-16 code units; a stored one replays.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   assign(
     ctx: RunMutationCtx,
     key: string,
@@ -210,8 +220,8 @@ export class Experiments {
     scope?: string,
   ): Promise<AssignOutcome> {
     return ctx.runMutation(this.component.mutations.assign, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
       subjectRef,
     });
   }
@@ -223,6 +233,7 @@ export class Experiments {
    * Throws `INVALID_ARGUMENT` when enrolling a new subject whose `subjectRef` is
    * over 512 UTF-16 code units; a subject stored with a longer one still logs.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   logExposure(
     ctx: RunMutationCtx,
     key: string,
@@ -230,8 +241,8 @@ export class Experiments {
     scope?: string,
   ): Promise<ExposureOutcome> {
     return ctx.runMutation(this.component.mutations.logExposure, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
       subjectRef,
     });
   }
@@ -243,12 +254,13 @@ export class Experiments {
     scope?: string,
   ): Promise<ExperimentDefinition | null> {
     return ctx.runQuery(this.component.queries.getExperiment, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
     });
   }
 
   /** A subject's sticky assignment, or `null` if not enrolled. */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   getAssignment(
     ctx: RunQueryCtx,
     key: string,
@@ -256,8 +268,8 @@ export class Experiments {
     scope?: string,
   ): Promise<Assignment | null> {
     return ctx.runQuery(this.component.queries.getAssignment, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
       subjectRef,
     });
   }
@@ -268,6 +280,7 @@ export class Experiments {
    * pick; `null` when the experiment is absent or not `running`. Use for SSR / a
    * flicker-free first paint, then call `logExposure` to enroll + tally.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   peek(
     ctx: RunQueryCtx,
     key: string,
@@ -275,8 +288,8 @@ export class Experiments {
     scope?: string,
   ): Promise<ExposureOutcome> {
     return ctx.runQuery(this.component.queries.peek, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
       subjectRef,
     });
   }
@@ -284,11 +297,11 @@ export class Experiments {
   /** Every experiment in a scope, optionally filtered by `status`, in creation order. */
   listExperiments(
     ctx: RunQueryCtx,
-    opts: { scope?: string; status?: ExperimentStatus } = {},
+    options: { scope?: string; status?: ExperimentStatus } = {},
   ): Promise<ExperimentDefinition[]> {
     return ctx.runQuery(this.component.queries.listExperiments, {
-      scope: this.scopeOf(opts.scope),
-      ...(opts.status === undefined ? {} : { status: opts.status }),
+      scope: this.scopeOf(options.scope),
+      ...(options.status === undefined ? {} : { status: options.status }),
     });
   }
 
@@ -303,8 +316,8 @@ export class Experiments {
     scope?: string,
   ): Promise<VariantResult[]> {
     return ctx.runQuery(this.component.queries.results, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
     });
   }
 
@@ -313,6 +326,7 @@ export class Experiments {
    * erasure), decrementing tallies. Returns `true` if anything was deleted. Loop
    * over `listExperiments` to erase a subject across a whole scope.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   forgetSubject(
     ctx: RunMutationCtx,
     key: string,
@@ -320,12 +334,13 @@ export class Experiments {
     scope?: string,
   ): Promise<boolean> {
     return ctx.runMutation(this.component.mutations.forgetSubject, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
       subjectRef,
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- published TSDoc ships in the .d.ts; keep main's wording
   /**
    * Delete an experiment and all of its data (definition, assignments, exposures,
    * tallies). Bounded + self-rescheduling; returns the rows removed by this first
@@ -336,12 +351,12 @@ export class Experiments {
   deleteExperiment(
     ctx: RunMutationCtx,
     key: string,
-    opts: { scope?: string; batch?: number } = {},
+    options: { batch?: number; scope?: string } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.deleteExperiment, {
-      scope: this.scopeOf(opts.scope),
+      batch: options.batch ?? DEFAULT_DELETE_BATCH,
       key,
-      batch: opts.batch ?? DEFAULT_DELETE_BATCH,
+      scope: this.scopeOf(options.scope),
     });
   }
 }
@@ -356,4 +371,4 @@ export type {
   ExposureOutcome,
   Variant,
   VariantResult,
-};
+} from "./types.js";

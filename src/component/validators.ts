@@ -18,7 +18,7 @@ export const experimentStatus = v.union(
  */
 export const assignResult = v.union(
   v.object({ variant: v.null() }),
-  v.object({ variant: v.string(), isNew: v.boolean() }),
+  v.object({ isNew: v.boolean(), variant: v.string() }),
 );
 
 /**
@@ -31,19 +31,19 @@ export const exposureResult = v.union(
 );
 
 /** Projection of an experiment definition returned by `getExperiment` / `listExperiments`. */
-export const experimentDef = v.object({
+export const experimentDefinition = v.object({
+  createdAt: v.number(),
   key: v.string(),
+  salt: v.string(),
   scope: v.string(),
   status: experimentStatus,
   variants: v.array(variant),
-  salt: v.string(),
-  createdAt: v.number(),
 });
 
 /** Projection of a subject's sticky assignment returned by `getAssignment`. */
 export const assignmentProjection = v.object({
-  variant: v.string(),
   assignedAt: v.number(),
+  variant: v.string(),
 });
 
 /**
@@ -52,14 +52,14 @@ export const assignmentProjection = v.object({
  * vs expected split) and the funnel denominator host-side.
  */
 export const variantResult = v.object({
-  /** The variant key. */
-  variant: v.string(),
   /** Subjects assigned to this variant (the realized split for SRM). */
   assigned: v.number(),
-  /** Distinct subjects exposed to this variant (the funnel denominator). */
-  subjects: v.number(),
   /** Total exposure events recorded for this variant. */
   exposures: v.number(),
+  /** Distinct subjects exposed to this variant (the funnel denominator). */
+  subjects: v.number(),
+  /** The variant key. */
+  variant: v.string(),
   /** The configured weight from the current definition. */
   weight: v.number(),
 });

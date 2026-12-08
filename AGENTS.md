@@ -75,7 +75,7 @@ Sandboxed tables, all keyed by `(scope, experimentKey, …)`, no host tables tou
 - The experiment key, the variant keys and their weights (their meaning)
 - `subjectRef` — an opaque identity string; the component never assumes its shape or source
 - The **outcome metric** — conversions/revenue/retention live in the host's own tables, joined on
-  the variant the component assigned (see `example/convex/example.ts`)
+  the variant the component assigned (see `example/convex/mutations.ts`)
 - **Statistical inference** — `results` returns `assigned`/`subjects`/`exposures`/`weight` per variant
   (enough to compute sample-ratio-mismatch); significance/CIs are the host's to compute
 - Auth and authorization — who may define, start, stop, enroll, erase, or delete
@@ -154,7 +154,7 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 
 ## Conventions
 
-- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by `@vllnt/eslint-config/convex`).
+- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by the `convexNode` preset of `@vllnt/eslint-config`).
 - Explicit `args` + `returns` on every Convex function.
 - Concrete typed args throughout — no `v.any()` dumps (none is needed here).
 - 100% test coverage is BLOCKING (`vitest.config.mts` thresholds: statements, branches, functions, lines).
@@ -177,9 +177,16 @@ passes an opaque `subjectRef`. `scope` namespaces per tenant / surface; both are
 | Error codes, reasons, messages (`INVALID_ARGUMENT`, `INVALID_VARIANTS`, `INVALID_BATCH`, `EXPERIMENT_LOCKED`, `EXPERIMENT_DELETING`) | README `## Errors and fixes`, `docs/API.md` → `## Error codes` table |
 | `peerDependencies.convex` version | `llms.txt` context line (`convex@^X.Y.Z`), `docs/API.md` Compatibility line, README `## Compatibility` |
 | Assignment / exposure / tally semantics | `docs/API.md`, Key design decisions above |
-| Any change | `pnpm generate:llms`, then `pnpm build && pnpm test:package` (runs `scripts/check-docs.mjs`, the CI-enforced docs contract) |
+| Any change | `pnpm generate:llms`, then `pnpm build && pnpm test:package` (runs `scripts/check-documentation.mjs`, the CI-enforced docs contract) |
 
 Grep old values before committing (e.g. `git grep "1.36.1"` → must be empty).
+
+## Foundation
+
+This package follows @vllnt/typescript and @vllnt/eslint-config strictly. Never turn off a tsconfig flag, add a
+local rule override or ignore, or use an inline eslint config to get green. A disable comment is for one line, names
+the rule and gives a reason (`// eslint-disable-next-line <rule> -- <why>`). If a rule is wrong, fix it in
+@vllnt/eslint-config. `pnpm lint` and `pnpm typecheck` pass with zero warnings.
 
 ## Generated code
 

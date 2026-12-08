@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+
 import { fnv1a, pickVariant, type Variant } from "./shared";
 
 describe("fnv1a", () => {
@@ -11,14 +12,15 @@ describe("fnv1a", () => {
     const b = fnv1a("salt:user_2");
     expect(a).not.toBe(b);
     expect(a).toBeGreaterThanOrEqual(0);
-    expect(a).toBeLessThan(0x100000000);
+    expect(a).toBeLessThan(2 ** 32);
     expect(Number.isInteger(a)).toBe(true);
   });
 
   test("matches the published FNV-1a 32-bit test vectors", () => {
-    expect(fnv1a("")).toBe(0x811c9dc5);
-    expect(fnv1a("a")).toBe(0xe40c292c);
-    expect(fnv1a("foobar")).toBe(0xbf9cf968);
+    // In hex: 0x811c9dc5, 0xe40c292c and 0xbf9cf968.
+    expect(fnv1a("")).toBe(2_166_136_261);
+    expect(fnv1a("a")).toBe(3_826_002_220);
+    expect(fnv1a("foobar")).toBe(3_214_735_720);
   });
 });
 
@@ -29,8 +31,8 @@ describe("pickVariant", () => {
 
   test("a single variant always wins (final-bucket path, no loop)", () => {
     const variants: Variant[] = [{ key: "only", weight: 1 }];
-    for (let i = 0; i < 20; i++) {
-      expect(pickVariant(variants, "s", `u${i}`)).toBe("only");
+    for (const subject of references(20, (index) => `u${index}`)) {
+      expect(pickVariant(variants, "s", subject)).toBe("only");
     }
   });
 
@@ -40,8 +42,8 @@ describe("pickVariant", () => {
       { key: "b", weight: 1 },
     ];
     const first = pickVariant(variants, "exp", "user_42");
-    for (let i = 0; i < 10; i++) {
-      expect(pickVariant(variants, "exp", "user_42")).toBe(first);
+    for (const subject of Array.from({ length: 10 }, () => "user_42")) {
+      expect(pickVariant(variants, "exp", subject)).toBe(first);
     }
   });
 
@@ -50,13 +52,12 @@ describe("pickVariant", () => {
       { key: "a", weight: 1 },
       { key: "b", weight: 1 },
     ];
-    // Across many subjects, the two salts disagree at least once.
-    let differs = false;
-    for (let i = 0; i < 50 && !differs; i++) {
-      differs =
-        pickVariant(variants, "salt_1", `u${i}`) !==
-        pickVariant(variants, "salt_2", `u${i}`);
-    }
+    // Across 50 subjects, the two salts disagree at least once.
+    const differs = references(50, (index) => `u${index}`).some(
+      (subject) =>
+        pickVariant(variants, "salt_1", subject) !==
+        pickVariant(variants, "salt_2", subject),
+    );
     expect(differs).toBe(true);
   });
 
@@ -65,10 +66,11 @@ describe("pickVariant", () => {
       { key: "a", weight: 1 },
       { key: "b", weight: 1 },
     ];
-    const seen = new Set<string>();
-    for (let i = 0; i < 200; i++) {
-      seen.add(pickVariant(variants, "spread", `subject_${i}`));
-    }
+    const seen = new Set(
+      references(200, (index) => `subject_${index}`).map((subject) =>
+        pickVariant(variants, "spread", subject),
+      ),
+    );
     expect(seen).toEqual(new Set(["a", "b"]));
   });
 
@@ -77,25 +79,26 @@ describe("pickVariant", () => {
       { key: "rare", weight: 1 },
       { key: "common", weight: 99 },
     ];
-    let common = 0;
     const n = 1000;
-    for (let i = 0; i < n; i++) {
-      if (pickVariant(variants, "w", `s_${i}`) === "common") {
-        common++;
-      }
-    }
+    const common = references(n, (index) => `s_${index}`).filter(
+      (subject) => pickVariant(variants, "w", subject) === "common",
+    ).length;
     // ~99% expected; assert a wide, deterministic-safe band.
     expect(common).toBeGreaterThan(n * 0.9);
   });
 });
 
 /** Build `count` subject refs from an index, e.g. `u0..u199`. */
-function refs(count: number, make: (i: number) => string): string[] {
-  return Array.from({ length: count }, (_, i) => make(i));
+function references(count: number, make: (index: number) => string): string[] {
+  return Array.from({ length: count }, (_, index) => make(index));
 }
 
-/** How many of `subjects` land in each variant, in definition order. */
-function split(variants: readonly Variant[], salt: string, subjects: readonly string[]): number[] {
+/** The number of `subjects` that land in each variant, in definition order. */
+function split(
+  variants: readonly Variant[],
+  salt: string,
+  subjects: readonly string[],
+): number[] {
   const counts = new Map<string, number>();
   for (const subject of subjects) {
     const key = pickVariant(variants, salt, subject);
@@ -121,20 +124,20 @@ const ONE_ONE_TWO: Variant[] = [
 /**
  * Regression: the bucket hash had no final mixing, so similar or sequential
  * `subjectRef`s landed next to each other on the weight line. `"global:exp"` is the
- * salt for key `exp` in the default scope; a real backend put all of `u0..u199` in
- * the 90% variant and all of `u0..u19` in one side of a 1:1 split.
+ * salt for key `exp` in the default scope; a real backend put every one of `u0..u199`
+ * in the 90% variant and every one of `u0..u19` in one side of a 1:1 split.
  */
 describe("pickVariant keeps weights for sequential subject refs", () => {
   const shapes = [
-    ["u<i>", (i: number) => `u${i}`],
-    ["user-<i>", (i: number) => `user-${i}`],
-    ["<i>", (i: number) => `${i}`],
+    ["u<i>", (index: number) => `u${index}`],
+    ["user-<i>", (index: number) => `user-${index}`],
+    ["<i>", (index: number) => `${index}`],
   ] as const;
 
   for (const salt of ["global:exp", "global:checkout"]) {
     for (const [shape, make] of shapes) {
       test(`90:10 over 200 "${shape}" refs (salt ${salt}) gives the 10% variant 8..35 subjects`, () => {
-        const [, small] = split(NINETY_TEN, salt, refs(200, make));
+        const [, small] = split(NINETY_TEN, salt, references(200, make));
         expect(small).toBeGreaterThanOrEqual(8);
         expect(small).toBeLessThanOrEqual(35);
       });
@@ -142,21 +145,33 @@ describe("pickVariant keeps weights for sequential subject refs", () => {
   }
 
   test("1:1 over u0..u19 puts subjects on both sides", () => {
-    const [control, treatment] = split(EVEN, "global:exp", refs(20, (i) => `u${i}`));
+    const [control, treatment] = split(
+      EVEN,
+      "global:exp",
+      references(20, (index) => `u${index}`),
+    );
     expect(control).toBeGreaterThan(0);
     expect(treatment).toBeGreaterThan(0);
   });
 
   for (const salt of ["global:exp", "global:checkout", "s:exp", "b:exp"]) {
     test(`1:1 over u0..u999 (salt ${salt}) keeps each side within 450..550`, () => {
-      for (const side of split(EVEN, salt, refs(1000, (i) => `u${i}`))) {
+      for (const side of split(
+        EVEN,
+        salt,
+        references(1000, (index) => `u${index}`),
+      )) {
         expect(side).toBeGreaterThanOrEqual(450);
         expect(side).toBeLessThanOrEqual(550);
       }
     });
 
     test(`1:1:2 over u0..u999 (salt ${salt}) stays within 60 of 250/250/500`, () => {
-      const [a = 0, b = 0, c = 0] = split(ONE_ONE_TWO, salt, refs(1000, (i) => `u${i}`));
+      const [a = 0, b = 0, c = 0] = split(
+        ONE_ONE_TWO,
+        salt,
+        references(1000, (index) => `u${index}`),
+      );
       expect(Math.abs(a - 250)).toBeLessThanOrEqual(60);
       expect(Math.abs(b - 250)).toBeLessThanOrEqual(60);
       expect(Math.abs(c - 500)).toBeLessThanOrEqual(60);
@@ -165,8 +180,11 @@ describe("pickVariant keeps weights for sequential subject refs", () => {
 
   test("two scopes pick differently for at least 30% of u0..u199", () => {
     let differ = 0;
-    for (const subject of refs(200, (i) => `u${i}`)) {
-      if (pickVariant(EVEN, "a:exp", subject) !== pickVariant(EVEN, "b:exp", subject)) {
+    for (const subject of references(200, (index) => `u${index}`)) {
+      if (
+        pickVariant(EVEN, "a:exp", subject) !==
+        pickVariant(EVEN, "b:exp", subject)
+      ) {
         differ++;
       }
     }
@@ -193,7 +211,9 @@ describe("pickVariant pinned vectors", () => {
     [ONE_ONE_TWO, "tenant:banner", "u0", "b"],
   ];
   for (const [variants, salt, subjectRef, expected] of cases) {
-    const weights = variants.map((variant) => `${variant.key}:${variant.weight}`).join(",");
+    const weights = variants
+      .map((variant) => `${variant.key}:${variant.weight}`)
+      .join(",");
     test(`${salt} / ${subjectRef} over ${weights} picks ${expected}`, () => {
       expect(pickVariant(variants, salt, subjectRef)).toBe(expected);
     });

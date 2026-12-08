@@ -1,9 +1,11 @@
 import { v } from "convex/values";
-import { query } from "./_generated/server.js";
+
 import { pickVariant } from "../shared.js";
+
+import { query } from "./_generated/server.js";
 import {
   assignmentProjection,
-  experimentDef,
+  experimentDefinition,
   experimentStatus,
   exposureResult,
   variantResult,
@@ -11,8 +13,7 @@ import {
 
 /** The experiment definition for `(scope, key)`, or `null` if none exists. */
 export const getExperiment = query({
-  args: { scope: v.string(), key: v.string() },
-  returns: v.union(v.null(), experimentDef),
+  args: { key: v.string(), scope: v.string() },
   handler: async (ctx, args) => {
     const row = await ctx.db
       .query("experiments")
@@ -24,14 +25,15 @@ export const getExperiment = query({
       return null;
     }
     return {
+      createdAt: row.createdAt,
       key: row.key,
+      salt: row.salt,
       scope: row.scope,
       status: row.status,
       variants: row.variants,
-      salt: row.salt,
-      createdAt: row.createdAt,
     };
   },
+  returns: v.union(v.null(), experimentDefinition),
 });
 
 /**
@@ -40,7 +42,6 @@ export const getExperiment = query({
  */
 export const listExperiments = query({
   args: { scope: v.string(), status: v.optional(experimentStatus) },
-  returns: v.array(experimentDef),
   handler: async (ctx, args) => {
     const rows = await ctx.db
       .query("experiments")
@@ -51,20 +52,20 @@ export const listExperiments = query({
         ? rows
         : rows.filter((row) => row.status === args.status);
     return filtered.map((row) => ({
+      createdAt: row.createdAt,
       key: row.key,
+      salt: row.salt,
       scope: row.scope,
       status: row.status,
       variants: row.variants,
-      salt: row.salt,
-      createdAt: row.createdAt,
     }));
   },
+  returns: v.array(experimentDefinition),
 });
 
 /** A subject's sticky assignment for an experiment, or `null` if not enrolled. */
 export const getAssignment = query({
-  args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
-  returns: v.union(v.null(), assignmentProjection),
+  args: { key: v.string(), scope: v.string(), subjectRef: v.string() },
   handler: async (ctx, args) => {
     const row = await ctx.db
       .query("assignments")
@@ -78,8 +79,9 @@ export const getAssignment = query({
     if (row === null) {
       return null;
     }
-    return { variant: row.variant, assignedAt: row.assignedAt };
+    return { assignedAt: row.assignedAt, variant: row.variant };
   },
+  returns: v.union(v.null(), assignmentProjection),
 });
 
 /**
@@ -90,8 +92,7 @@ export const getAssignment = query({
  * flicker-free first paint; call the `logExposure` mutation to enroll + tally.
  */
 export const peek = query({
-  args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
-  returns: exposureResult,
+  args: { key: v.string(), scope: v.string(), subjectRef: v.string() },
   handler: async (ctx, args) => {
     const experiment = await ctx.db
       .query("experiments")
@@ -99,7 +100,7 @@ export const peek = query({
         q.eq("scope", args.scope).eq("key", args.key),
       )
       .unique();
-    if (experiment === null || experiment.status !== "running") {
+    if (experiment?.status !== "running") {
       return { variant: null };
     }
     const assignment = await ctx.db
@@ -122,6 +123,7 @@ export const peek = query({
       ),
     };
   },
+  returns: exposureResult,
 });
 
 /**
@@ -132,8 +134,7 @@ export const peek = query({
  * row per variant, zeroed until subjects enroll.
  */
 export const results = query({
-  args: { scope: v.string(), key: v.string() },
-  returns: v.array(variantResult),
+  args: { key: v.string(), scope: v.string() },
   handler: async (ctx, args) => {
     const experiment = await ctx.db
       .query("experiments")
@@ -154,12 +155,13 @@ export const results = query({
     return experiment.variants.map((variant) => {
       const tally = byVariant.get(variant.key);
       return {
-        variant: variant.key,
         assigned: tally?.assigned ?? 0,
-        subjects: tally?.subjects ?? 0,
         exposures: tally?.exposures ?? 0,
+        subjects: tally?.subjects ?? 0,
+        variant: variant.key,
         weight: variant.weight,
       };
     });
   },
+  returns: v.array(variantResult),
 });

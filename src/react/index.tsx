@@ -1,3 +1,4 @@
+// eslint-disable-next-line write-good-comments/write-good-comments -- published TSDoc ships in the .d.ts; keep main's wording
 /**
  * Optional, tree-shakeable React front-tooling for `@vllnt/convex-experiments`.
  *
@@ -14,8 +15,9 @@
  * tally.
  */
 
-import type { FunctionReference } from "convex/server";
 import { useQuery } from "convex/react";
+import type { FunctionReference } from "convex/server";
+
 import type { Assignment, VariantResult } from "../client/types.js";
 
 /**
@@ -27,11 +29,11 @@ export function useVariant(
   peekRef: FunctionReference<
     "query",
     "public",
-    { scope?: string; key: string; subjectRef: string },
-    { variant: string | null }
+    { key: string; scope?: string; subjectRef: string },
+    { variant: null | string }
   >,
-  args: { scope?: string; key: string; subjectRef: string },
-): string | null | undefined {
+  args: { key: string; scope?: string; subjectRef: string },
+): null | string | undefined {
   const result = useQuery(peekRef, args);
   return result === undefined ? undefined : result.variant;
 }
@@ -44,10 +46,10 @@ export function useAssignment(
   getAssignmentRef: FunctionReference<
     "query",
     "public",
-    { scope?: string; key: string; subjectRef: string },
+    { key: string; scope?: string; subjectRef: string },
     Assignment | null
   >,
-  args: { scope?: string; key: string; subjectRef: string },
+  args: { key: string; scope?: string; subjectRef: string },
 ): Assignment | null | undefined {
   return useQuery(getAssignmentRef, args);
 }
@@ -60,10 +62,10 @@ export function useExperimentResults(
   resultsRef: FunctionReference<
     "query",
     "public",
-    { scope?: string; key: string },
+    { key: string; scope?: string },
     VariantResult[]
   >,
-  args: { scope?: string; key: string },
-): VariantResult[] | undefined {
+  args: { key: string; scope?: string },
+): undefined | VariantResult[] {
   return useQuery(resultsRef, args);
 }
