@@ -18,16 +18,26 @@ export const DEFAULT_DELETE_BATCH = 200;
  */
 export const MAX_ID_LENGTH = 512;
 
-/** Most variants an experiment definition accepts when it is created or changed. */
+/** Most variants an experiment definition accepts when created or changed. */
 export const MAX_VARIANTS = 100;
 
 /** A weighted variant: an opaque variant key and its relative selection weight. */
-export interface Variant {
+export type Variant = {
   /** The host's opaque variant key (e.g. `"control"`, `"treatment"`). */
   key: string;
   /** Relative selection weight; the bucket width is `weight / sum(weights)`. */
   weight: number;
-}
+};
+
+/** FNV-1a 32-bit offset basis, `0x811c9dc5`. */
+const FNV_OFFSET_BASIS = 2_166_136_261;
+
+/** FNV-1a 32-bit prime, `0x01000193`. */
+const FNV_PRIME = 16_777_619;
+
+/** The murmur3 `fmix32` multipliers, `0x85ebca6b` and `0xc2b2ae35`. */
+const FMIX_FIRST = 2_246_822_507;
+const FMIX_SECOND = 3_266_489_909;
 
 /**
  * FNV-1a 32-bit hash of `input`, returned as an unsigned integer. Deterministic,
@@ -36,11 +46,15 @@ export interface Variant {
  * assignment a plain function callable inside a mutation.
  */
 export function fnv1a(input: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
+  // One entry per UTF-16 code unit, as `charCodeAt` returns them.
+  const codeUnits = Array.from({ length: input.length }, (_, index) =>
+    // eslint-disable-next-line unicorn/prefer-code-point -- the hash is defined over UTF-16 code units; codePointAt would change every bucket for non-BMP input
+    input.charCodeAt(index),
+  );
+  const hash = codeUnits.reduce(
+    (accumulator, codeUnit) => Math.imul(accumulator ^ codeUnit, FNV_PRIME),
+    FNV_OFFSET_BASIS,
+  );
   return hash >>> 0;
 }
 
@@ -52,9 +66,9 @@ export function fnv1a(input: string): number {
 function fmix32(input: number): number {
   let hash = input;
   hash ^= hash >>> 16;
-  hash = Math.imul(hash, 0x85ebca6b);
+  hash = Math.imul(hash, FMIX_FIRST);
   hash ^= hash >>> 13;
-  hash = Math.imul(hash, 0xc2b2ae35);
+  hash = Math.imul(hash, FMIX_SECOND);
   hash ^= hash >>> 16;
   return hash >>> 0;
 }
@@ -75,23 +89,18 @@ export function pickVariant(
   salt: string,
   subjectRef: string,
 ): string {
-  const lastVariant = variants[variants.length - 1];
+  const lastVariant = variants.at(-1);
   if (lastVariant === undefined) {
     throw new Error("pickVariant requires at least one variant");
   }
-  let total = 0;
-  for (const variant of variants) {
-    total += variant.weight;
-  }
+  const total = variants.reduce((sum, variant) => sum + variant.weight, 0);
   // Map the hash into [0, total): a point on the cumulative-weight line.
-  let target = (fmix32(fnv1a(`${salt}:${subjectRef}`)) / 0x100000000) * total;
+  let target = (fmix32(fnv1a(`${salt}:${subjectRef}`)) / 2 ** 32) * total;
   // Walk every variant but the last, subtracting its bucket width.
-  for (const variant of variants.slice(0, -1)) {
+  const chosen = variants.slice(0, -1).find((variant) => {
     target -= variant.weight;
-    if (target < 0) {
-      return variant.key;
-    }
-  }
+    return target < 0;
+  });
   // The point fell in the final variant's bucket (also the single-variant case).
-  return lastVariant.key;
+  return (chosen ?? lastVariant).key;
 }

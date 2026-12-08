@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+
 import { variant } from "./validators.js";
 
 /**
@@ -15,8 +16,24 @@ import { variant } from "./validators.js";
  *   write so `results` reads O(variants) rows instead of scanning every exposure.
  */
 export default defineSchema({
+  assignments: defineTable({
+    assignedAt: v.number(),
+    experimentKey: v.string(),
+    scope: v.string(),
+    subjectRef: v.string(),
+    variant: v.string(),
+  }).index("by_scope_experiment_subject", [
+    "scope",
+    "experimentKey",
+    "subjectRef",
+  ]),
+
   experiments: defineTable({
+    createdAt: v.number(),
+    /** Set by a multi-pass `deleteExperiment` until its last pass deletes the row. */
+    deleting: v.optional(v.boolean()),
     key: v.string(),
+    salt: v.string(),
     scope: v.string(),
     status: v.union(
       v.literal("draft"),
@@ -24,34 +41,18 @@ export default defineSchema({
       v.literal("stopped"),
     ),
     variants: v.array(variant),
-    salt: v.string(),
-    createdAt: v.number(),
-    /** Set by a multi-pass `deleteExperiment` until its last pass deletes the row. */
-    deleting: v.optional(v.boolean()),
   })
     .index("by_scope_key", ["scope", "key"])
     .index("by_scope", ["scope"]),
 
-  assignments: defineTable({
-    scope: v.string(),
-    experimentKey: v.string(),
-    subjectRef: v.string(),
-    variant: v.string(),
-    assignedAt: v.number(),
-  }).index("by_scope_experiment_subject", [
-    "scope",
-    "experimentKey",
-    "subjectRef",
-  ]),
-
   exposures: defineTable({
-    scope: v.string(),
+    count: v.number(),
     experimentKey: v.string(),
-    subjectRef: v.string(),
-    variant: v.string(),
     firstExposedAt: v.number(),
     lastExposedAt: v.number(),
-    count: v.number(),
+    scope: v.string(),
+    subjectRef: v.string(),
+    variant: v.string(),
   })
     .index("by_scope_experiment_subject", [
       "scope",
@@ -61,12 +62,12 @@ export default defineSchema({
     .index("by_scope_experiment", ["scope", "experimentKey"]),
 
   variantTallies: defineTable({
-    scope: v.string(),
-    experimentKey: v.string(),
-    variant: v.string(),
     assigned: v.number(),
-    subjects: v.number(),
+    experimentKey: v.string(),
     exposures: v.number(),
+    scope: v.string(),
+    subjects: v.number(),
+    variant: v.string(),
   })
     .index("by_scope_experiment_variant", ["scope", "experimentKey", "variant"])
     .index("by_scope_experiment", ["scope", "experimentKey"]),

@@ -8,7 +8,7 @@ import { defineComponent } from "convex/server";
 const component = defineComponent("experiments");
 
 // Nest official child components here, e.g.:
-// import aggregate from "@convex-dev/aggregate/convex.config";
-// component.use(aggregate);
+// import rateLimiter from "@convex-dev/rate-limiter/convex.config";
+// component.use(rateLimiter);
 
 export default component;

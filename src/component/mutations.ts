@@ -1,20 +1,37 @@
 import { ConvexError, v } from "convex/values";
+
+import {
+  MAX_ID_LENGTH,
+  MAX_VARIANTS,
+  pickVariant,
+  type Variant,
+} from "../shared.js";
+
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
 import { internalMutation, mutation } from "./_generated/server.js";
-import { MAX_ID_LENGTH, MAX_VARIANTS, pickVariant, type Variant } from "../shared.js";
-import { assignResult, experimentStatus, exposureResult, variant } from "./validators.js";
+import {
+  assignResult,
+  experimentStatus,
+  exposureResult,
+  variant,
+} from "./validators.js";
+
+/**
+ * An argument name and its value. Checks take an ordered list, so when more than one
+ * argument is bad, the error names the first one in that order.
+ */
+type Field = readonly [name: string, value: string];
 
 /** Reject empty identifiers: an empty scope/key/subjectRef would store a meaningless row. */
-function assertNonEmpty(fields: Record<string, string>): void {
-  for (const [name, value] of Object.entries(fields)) {
-    if (value === "") {
-      throw new ConvexError({
-        code: "INVALID_ARGUMENT",
-        message: `${name} must be non-empty`,
-      });
-    }
+function assertNonEmpty(fields: readonly Field[]): void {
+  const empty = fields.find(([, value]) => value === "");
+  if (empty !== undefined) {
+    throw new ConvexError({
+      code: "INVALID_ARGUMENT",
+      message: `${empty[0]} must be non-empty`,
+    });
   }
 }
 
@@ -23,33 +40,35 @@ function assertNonEmpty(fields: Record<string, string>): void {
  * `string.length`). Called only where new data is written, never on a path that
  * reads, updates the status of, erases or deletes rows that already exist.
  */
-function assertMaxLength(fields: Record<string, string>): void {
-  for (const [name, value] of Object.entries(fields)) {
-    if (value.length > MAX_ID_LENGTH) {
-      throw new ConvexError({
-        code: "INVALID_ARGUMENT",
-        message: `${name} must be at most ${MAX_ID_LENGTH} UTF-16 code units`,
-      });
-    }
+function assertMaxLength(fields: readonly Field[]): void {
+  const tooLong = fields.find(([, value]) => value.length > MAX_ID_LENGTH);
+  if (tooLong !== undefined) {
+    throw new ConvexError({
+      code: "INVALID_ARGUMENT",
+      message: `${tooLong[0]} must be at most ${MAX_ID_LENGTH} UTF-16 code units`,
+    });
   }
 }
 
 /** Reject a variant set over `MAX_VARIANTS`, or with a variant key over `MAX_ID_LENGTH`, and a salt over it. */
-function assertDefinitionSize(variants: readonly Variant[], salt: string): void {
-  assertMaxLength({ salt });
+function assertDefinitionSize(
+  variants: readonly Variant[],
+  salt: string,
+): void {
+  assertMaxLength([["salt", salt]]);
   if (variants.length > MAX_VARIANTS) {
     throw new ConvexError({
       code: "INVALID_VARIANTS",
-      reason: "too_many",
       message: `an experiment has at most ${MAX_VARIANTS} variants`,
+      reason: "too_many",
     });
   }
   for (const candidate of variants) {
     if (candidate.key.length > MAX_ID_LENGTH) {
       throw new ConvexError({
         code: "INVALID_VARIANTS",
-        reason: "key_too_long",
         message: `variant keys must be at most ${MAX_ID_LENGTH} UTF-16 code units`,
+        reason: "key_too_long",
       });
     }
   }
@@ -66,43 +85,49 @@ function validateVariants(variants: readonly Variant[]): void {
   if (variants.length === 0) {
     throw new ConvexError({
       code: "INVALID_VARIANTS",
-      reason: "empty",
       message: "an experiment needs at least one variant",
+      reason: "empty",
     });
   }
   const seen = new Set<string>();
   for (const candidate of variants) {
-    if (candidate.key === "") {
-      throw new ConvexError({
-        code: "INVALID_VARIANTS",
-        reason: "empty_key",
-        message: "variant keys must be non-empty",
-      });
-    }
-    if (!(candidate.weight > 0 && isFinite(candidate.weight))) {
-      throw new ConvexError({
-        code: "INVALID_VARIANTS",
-        reason: "non_positive_weight",
-        key: candidate.key,
-        message: `variant "${candidate.key}" weight must be a positive finite number`,
-      });
-    }
-    if (seen.has(candidate.key)) {
-      throw new ConvexError({
-        code: "INVALID_VARIANTS",
-        reason: "duplicate_key",
-        key: candidate.key,
-        message: `duplicate variant key "${candidate.key}"`,
-      });
-    }
+    assertVariant(candidate, seen);
     seen.add(candidate.key);
   }
   // Each weight is finite, but their sum can still overflow and break pickVariant.
-  if (!isFinite(variants.reduce((total, candidate) => total + candidate.weight, 0))) {
+  const total = variants.reduce((sum, candidate) => sum + candidate.weight, 0);
+  if (!Number.isFinite(total)) {
     throw new ConvexError({
       code: "INVALID_VARIANTS",
-      reason: "total_too_large",
       message: "the sum of the variant weights must be a finite number",
+      reason: "total_too_large",
+    });
+  }
+}
+
+/** Reject one variant: an empty key, a weight that is not positive and finite, or a key in `seen`. */
+function assertVariant(candidate: Variant, seen: ReadonlySet<string>): void {
+  if (candidate.key === "") {
+    throw new ConvexError({
+      code: "INVALID_VARIANTS",
+      message: "variant keys must be non-empty",
+      reason: "empty_key",
+    });
+  }
+  if (!(candidate.weight > 0 && Number.isFinite(candidate.weight))) {
+    throw new ConvexError({
+      code: "INVALID_VARIANTS",
+      key: candidate.key,
+      message: `variant "${candidate.key}" weight must be a positive finite number`,
+      reason: "non_positive_weight",
+    });
+  }
+  if (seen.has(candidate.key)) {
+    throw new ConvexError({
+      code: "INVALID_VARIANTS",
+      key: candidate.key,
+      message: `duplicate variant key "${candidate.key}"`,
+      reason: "duplicate_key",
     });
   }
 }
@@ -116,39 +141,84 @@ function hashSalt(experiment: Doc<"experiments">): string {
   return `${experiment.scope}:${experiment.salt}`;
 }
 
+/** One subject's rows in one experiment, as the `by_scope_experiment_subject` indexes key them. */
+type SubjectKey = { experimentKey: string; scope: string; subjectRef: string };
+
+/** One variant's tally row, as the `by_scope_experiment_variant` index keys it. */
+type TallyKey = { experimentKey: string; scope: string; variant: string };
+
+/** The tally row of one variant, or `null`. */
+async function findTally(
+  ctx: MutationCtx,
+  tally: TallyKey,
+): Promise<Doc<"variantTallies"> | null> {
+  return await ctx.db
+    .query("variantTallies")
+    .withIndex("by_scope_experiment_variant", (q) =>
+      q
+        .eq("scope", tally.scope)
+        .eq("experimentKey", tally.experimentKey)
+        .eq("variant", tally.variant),
+    )
+    .unique();
+}
+
 /** Incrementally maintain the per-`(scope, experiment, variant)` tally row. */
 async function bumpTally(
   ctx: MutationCtx,
-  scope: string,
-  experimentKey: string,
-  variantKey: string,
-  delta: { assigned?: number; subjects?: number; exposures?: number },
+  tally: TallyKey,
+  delta: { assigned?: number; exposures?: number; subjects?: number },
 ): Promise<void> {
   const assigned = delta.assigned ?? 0;
   const subjects = delta.subjects ?? 0;
   const exposures = delta.exposures ?? 0;
-  const row = await ctx.db
-    .query("variantTallies")
-    .withIndex("by_scope_experiment_variant", (q) =>
-      q.eq("scope", scope).eq("experimentKey", experimentKey).eq("variant", variantKey),
+  const row = await findTally(ctx, tally);
+  await (row === null
+    ? ctx.db.insert("variantTallies", {
+        assigned,
+        experimentKey: tally.experimentKey,
+        exposures,
+        scope: tally.scope,
+        subjects,
+        variant: tally.variant,
+      })
+    : ctx.db.patch("variantTallies", row._id, {
+        assigned: row.assigned + assigned,
+        exposures: row.exposures + exposures,
+        subjects: row.subjects + subjects,
+      }));
+}
+
+/** The subject's assignment row in one experiment, or `null`. */
+async function findAssignment(
+  ctx: MutationCtx,
+  subject: SubjectKey,
+): Promise<Doc<"assignments"> | null> {
+  return await ctx.db
+    .query("assignments")
+    .withIndex("by_scope_experiment_subject", (q) =>
+      q
+        .eq("scope", subject.scope)
+        .eq("experimentKey", subject.experimentKey)
+        .eq("subjectRef", subject.subjectRef),
     )
     .unique();
-  if (row === null) {
-    await ctx.db.insert("variantTallies", {
-      scope,
-      experimentKey,
-      variant: variantKey,
-      assigned,
-      subjects,
-      exposures,
-    });
-  } else {
-    await ctx.db.patch("variantTallies", row._id, {
-      assigned: row.assigned + assigned,
-      subjects: row.subjects + subjects,
-      exposures: row.exposures + exposures,
-    });
-  }
+}
+
+/** The subject's exposure row in one experiment, or `null`. */
+async function findExposure(
+  ctx: MutationCtx,
+  subject: SubjectKey,
+): Promise<Doc<"exposures"> | null> {
+  return await ctx.db
+    .query("exposures")
+    .withIndex("by_scope_experiment_subject", (q) =>
+      q
+        .eq("scope", subject.scope)
+        .eq("experimentKey", subject.experimentKey)
+        .eq("subjectRef", subject.subjectRef),
+    )
+    .unique();
 }
 
 /**
@@ -160,36 +230,130 @@ async function bumpTally(
 async function ensureAssignment(
   ctx: MutationCtx,
   experiment: Doc<"experiments">,
-  subjectRef: string,
-  now: number,
-): Promise<{ variant: string; isNew: boolean }> {
-  const existing = await ctx.db
-    .query("assignments")
-    .withIndex("by_scope_experiment_subject", (q) =>
-      q
-        .eq("scope", experiment.scope)
-        .eq("experimentKey", experiment.key)
-        .eq("subjectRef", subjectRef),
-    )
-    .unique();
-  if (existing !== null) {
-    return { variant: existing.variant, isNew: false };
-  }
-  assertMaxLength({ subjectRef });
-  const variantKey = pickVariant(experiment.variants, hashSalt(experiment), subjectRef);
-  await ctx.db.insert("assignments", {
-    scope: experiment.scope,
+  enrollment: { now: number; subjectRef: string },
+): Promise<{ isNew: boolean; variant: string }> {
+  const { now, subjectRef } = enrollment;
+  const existing = await findAssignment(ctx, {
     experimentKey: experiment.key,
+    scope: experiment.scope,
+    subjectRef,
+  });
+  if (existing !== null) {
+    return { isNew: false, variant: existing.variant };
+  }
+  assertMaxLength([["subjectRef", subjectRef]]);
+  const variantKey = pickVariant(
+    experiment.variants,
+    hashSalt(experiment),
+    subjectRef,
+  );
+  await ctx.db.insert("assignments", {
+    assignedAt: now,
+    experimentKey: experiment.key,
+    scope: experiment.scope,
     subjectRef,
     variant: variantKey,
-    assignedAt: now,
   });
-  return { variant: variantKey, isNew: true };
+  return { isNew: true, variant: variantKey };
 }
 
 /** True when two variant sets differ in key, weight, or order. */
-function variantsChanged(a: readonly Variant[], b: readonly Variant[]): boolean {
+function variantsChanged(
+  a: readonly Variant[],
+  b: readonly Variant[],
+): boolean {
   return JSON.stringify(a) !== JSON.stringify(b);
+}
+
+/** The experiment row for `(scope, key)`, or `null`. */
+async function findExperiment(
+  ctx: MutationCtx,
+  args: { key: string; scope: string },
+): Promise<Doc<"experiments"> | null> {
+  return await ctx.db
+    .query("experiments")
+    .withIndex("by_scope_key", (q) =>
+      q.eq("scope", args.scope).eq("key", args.key),
+    )
+    .unique();
+}
+
+/** The arguments of `define`. */
+type Definition = Pick<
+  Doc<"experiments">,
+  "key" | "salt" | "scope" | "status" | "variants"
+>;
+
+/** Insert a new experiment after the size checks that apply to new data. */
+async function insertExperiment(
+  ctx: MutationCtx,
+  args: Definition,
+): Promise<void> {
+  assertMaxLength([
+    ["scope", args.scope],
+    ["key", args.key],
+  ]);
+  assertDefinitionSize(args.variants, args.salt);
+  await ctx.db.insert("experiments", {
+    createdAt: Date.now(),
+    key: args.key,
+    salt: args.salt,
+    scope: args.scope,
+    status: args.status,
+    variants: args.variants,
+  });
+}
+
+/**
+ * Update an existing experiment: refuse while a delete is running, refuse a new
+ * variant set or salt once a subject is assigned, then write what changed.
+ */
+async function updateExperiment(
+  ctx: MutationCtx,
+  existing: Doc<"experiments">,
+  args: Definition,
+): Promise<void> {
+  if (existing.deleting === true) {
+    throw new ConvexError({
+      code: "EXPERIMENT_DELETING",
+      message:
+        "a deleteExperiment for this key is still running; define it again once getExperiment returns null",
+    });
+  }
+  const definitionChanged =
+    variantsChanged(existing.variants, args.variants) ||
+    existing.salt !== args.salt;
+  if (definitionChanged) {
+    assertDefinitionSize(args.variants, args.salt);
+    await assertUnassigned(ctx, args);
+    await ctx.db.patch("experiments", existing._id, {
+      salt: args.salt,
+      status: args.status,
+      variants: args.variants,
+    });
+  } else if (existing.status !== args.status) {
+    await ctx.db.patch("experiments", existing._id, { status: args.status });
+  }
+}
+
+/** Throw `EXPERIMENT_LOCKED` when any subject is assigned to the experiment. */
+async function assertUnassigned(
+  ctx: MutationCtx,
+  args: { key: string; scope: string },
+): Promise<void> {
+  const firstAssignment = await ctx.db
+    .query("assignments")
+    .withIndex("by_scope_experiment_subject", (q) =>
+      q.eq("scope", args.scope).eq("experimentKey", args.key),
+    )
+    .first();
+  if (firstAssignment !== null) {
+    throw new ConvexError({
+      code: "EXPERIMENT_LOCKED",
+      message:
+        "variants and salt are immutable once subjects are assigned; define a new experiment key to re-randomize",
+    });
+  }
 }
 
 /**
@@ -220,71 +384,27 @@ function variantsChanged(a: readonly Variant[], b: readonly Variant[]): boolean 
  */
 export const define = mutation({
   args: {
-    scope: v.string(),
     key: v.string(),
-    variants: v.array(variant),
     salt: v.string(),
+    scope: v.string(),
     status: experimentStatus,
+    variants: v.array(variant),
   },
-  returns: v.object({ created: v.boolean() }),
   handler: async (ctx, args) => {
-    assertNonEmpty({ scope: args.scope, key: args.key });
+    assertNonEmpty([
+      ["scope", args.scope],
+      ["key", args.key],
+    ]);
     validateVariants(args.variants);
-    const existing = await ctx.db
-      .query("experiments")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
+    const existing = await findExperiment(ctx, args);
     if (existing === null) {
-      assertMaxLength({ scope: args.scope, key: args.key });
-      assertDefinitionSize(args.variants, args.salt);
-      await ctx.db.insert("experiments", {
-        key: args.key,
-        scope: args.scope,
-        status: args.status,
-        variants: args.variants,
-        salt: args.salt,
-        createdAt: Date.now(),
-      });
+      await insertExperiment(ctx, args);
       return { created: true };
     }
-    if (existing.deleting === true) {
-      throw new ConvexError({
-        code: "EXPERIMENT_DELETING",
-        message:
-          "a deleteExperiment for this key is still running; define it again once getExperiment returns null",
-      });
-    }
-    const definitionChanged =
-      variantsChanged(existing.variants, args.variants) || existing.salt !== args.salt;
-    if (definitionChanged) {
-      assertDefinitionSize(args.variants, args.salt);
-      const firstAssignment = await ctx.db
-        .query("assignments")
-        .withIndex("by_scope_experiment_subject", (q) =>
-          q.eq("scope", args.scope).eq("experimentKey", args.key),
-        )
-        .first();
-      if (firstAssignment !== null) {
-        throw new ConvexError({
-          code: "EXPERIMENT_LOCKED",
-          message:
-            "variants and salt are immutable once subjects are assigned; define a new experiment key to re-randomize",
-        });
-      }
-    }
-    if (definitionChanged) {
-      await ctx.db.patch("experiments", existing._id, {
-        status: args.status,
-        variants: args.variants,
-        salt: args.salt,
-      });
-    } else if (existing.status !== args.status) {
-      await ctx.db.patch("experiments", existing._id, { status: args.status });
-    }
+    await updateExperiment(ctx, existing, args);
     return { created: false };
   },
+  returns: v.object({ created: v.boolean() }),
 });
 
 /**
@@ -295,16 +415,13 @@ export const define = mutation({
  * an experiment stored with a longer `scope` or `key` can still change status.
  */
 export const setStatus = mutation({
-  args: { scope: v.string(), key: v.string(), status: experimentStatus },
-  returns: v.boolean(),
+  args: { key: v.string(), scope: v.string(), status: experimentStatus },
   handler: async (ctx, args) => {
-    assertNonEmpty({ scope: args.scope, key: args.key });
-    const existing = await ctx.db
-      .query("experiments")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
+    assertNonEmpty([
+      ["scope", args.scope],
+      ["key", args.key],
+    ]);
+    const existing = await findExperiment(ctx, args);
     if (existing === null) {
       return false;
     }
@@ -313,6 +430,7 @@ export const setStatus = mutation({
     }
     return true;
   },
+  returns: v.boolean(),
 });
 
 /**
@@ -326,26 +444,86 @@ export const setStatus = mutation({
  *   assignment with a longer `subjectRef` is still replayed.
  */
 export const assign = mutation({
-  args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
-  returns: assignResult,
+  args: { key: v.string(), scope: v.string(), subjectRef: v.string() },
   handler: async (ctx, args) => {
-    assertNonEmpty({ scope: args.scope, key: args.key, subjectRef: args.subjectRef });
-    const experiment = await ctx.db
-      .query("experiments")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
-    if (experiment === null || experiment.status !== "running") {
+    assertNonEmpty([
+      ["scope", args.scope],
+      ["key", args.key],
+      ["subjectRef", args.subjectRef],
+    ]);
+    const experiment = await findExperiment(ctx, args);
+    if (experiment?.status !== "running") {
       return { variant: null };
     }
-    const result = await ensureAssignment(ctx, experiment, args.subjectRef, Date.now());
+    const result = await ensureAssignment(ctx, experiment, {
+      now: Date.now(),
+      subjectRef: args.subjectRef,
+    });
     if (result.isNew) {
-      await bumpTally(ctx, args.scope, args.key, result.variant, { assigned: 1 });
+      await bumpTally(
+        ctx,
+        { experimentKey: args.key, scope: args.scope, variant: result.variant },
+        { assigned: 1 },
+      );
     }
     return result;
   },
+  returns: assignResult,
 });
+
+/**
+ * Insert the subject's exposure row on first exposure, or add 1 to its `count`.
+ * Returns `true` when this was the subject's first exposure.
+ */
+async function writeExposure(
+  ctx: MutationCtx,
+  subject: SubjectKey,
+  exposure: { now: number; variant: string },
+): Promise<boolean> {
+  const existing = await findExposure(ctx, subject);
+  if (existing === null) {
+    await ctx.db.insert("exposures", {
+      count: 1,
+      experimentKey: subject.experimentKey,
+      firstExposedAt: exposure.now,
+      lastExposedAt: exposure.now,
+      scope: subject.scope,
+      subjectRef: subject.subjectRef,
+      variant: exposure.variant,
+    });
+    return true;
+  }
+  await ctx.db.patch("exposures", existing._id, {
+    count: existing.count + 1,
+    lastExposedAt: exposure.now,
+  });
+  return false;
+}
+
+/**
+ * Record one exposure and bump the variant tally to match: `exposures` always,
+ * `subjects` on the subject's first exposure, `assigned` when `isNew`.
+ */
+async function recordExposure(
+  ctx: MutationCtx,
+  subject: SubjectKey,
+  exposure: { isNew: boolean; now: number; variant: string },
+): Promise<void> {
+  const firstExposure = await writeExposure(ctx, subject, exposure);
+  await bumpTally(
+    ctx,
+    {
+      experimentKey: subject.experimentKey,
+      scope: subject.scope,
+      variant: exposure.variant,
+    },
+    {
+      assigned: exposure.isNew ? 1 : 0,
+      exposures: 1,
+      subjects: firstExposure ? 1 : 0,
+    },
+  );
+}
 
 /**
  * Record that `subjectRef` was exposed and return their variant, enrolling if
@@ -361,63 +539,80 @@ export const assign = mutation({
  *   A subject already stored with a longer `subjectRef` can still log exposures.
  */
 export const logExposure = mutation({
-  args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
-  returns: exposureResult,
+  args: { key: v.string(), scope: v.string(), subjectRef: v.string() },
   handler: async (ctx, args) => {
-    assertNonEmpty({ scope: args.scope, key: args.key, subjectRef: args.subjectRef });
-    const experiment = await ctx.db
-      .query("experiments")
-      .withIndex("by_scope_key", (q) =>
-        q.eq("scope", args.scope).eq("key", args.key),
-      )
-      .unique();
-    if (experiment === null || experiment.status !== "running") {
+    assertNonEmpty([
+      ["scope", args.scope],
+      ["key", args.key],
+      ["subjectRef", args.subjectRef],
+    ]);
+    const experiment = await findExperiment(ctx, args);
+    if (experiment?.status !== "running") {
       return { variant: null };
     }
     const now = Date.now();
-    const { variant: variantKey, isNew } = await ensureAssignment(
+    const { isNew, variant: variantKey } = await ensureAssignment(
       ctx,
       experiment,
-      args.subjectRef,
-      now,
+      { now, subjectRef: args.subjectRef },
     );
-    const existing = await ctx.db
-      .query("exposures")
-      .withIndex("by_scope_experiment_subject", (q) =>
-        q
-          .eq("scope", args.scope)
-          .eq("experimentKey", args.key)
-          .eq("subjectRef", args.subjectRef),
-      )
-      .unique();
-    if (existing === null) {
-      await ctx.db.insert("exposures", {
-        scope: args.scope,
+    await recordExposure(
+      ctx,
+      {
         experimentKey: args.key,
+        scope: args.scope,
         subjectRef: args.subjectRef,
-        variant: variantKey,
-        firstExposedAt: now,
-        lastExposedAt: now,
-        count: 1,
-      });
-      await bumpTally(ctx, args.scope, args.key, variantKey, {
-        assigned: isNew ? 1 : 0,
-        subjects: 1,
-        exposures: 1,
-      });
-    } else {
-      await ctx.db.patch("exposures", existing._id, {
-        lastExposedAt: now,
-        count: existing.count + 1,
-      });
-      await bumpTally(ctx, args.scope, args.key, variantKey, {
-        assigned: isNew ? 1 : 0,
-        exposures: 1,
-      });
-    }
+      },
+      { isNew, now, variant: variantKey },
+    );
     return { variant: variantKey };
   },
+  returns: exposureResult,
 });
+
+/** Delete the subject's assignment and take 1 off its variant's `assigned`. True if there was one. */
+async function forgetAssignment(
+  ctx: MutationCtx,
+  subject: SubjectKey,
+): Promise<boolean> {
+  const assignment = await findAssignment(ctx, subject);
+  if (assignment === null) {
+    return false;
+  }
+  await bumpTally(
+    ctx,
+    {
+      experimentKey: subject.experimentKey,
+      scope: subject.scope,
+      variant: assignment.variant,
+    },
+    { assigned: -1 },
+  );
+  await ctx.db.delete("assignments", assignment._id);
+  return true;
+}
+
+/** Delete the subject's exposure row and take it off its variant's tally. True if there was one. */
+async function forgetExposure(
+  ctx: MutationCtx,
+  subject: SubjectKey,
+): Promise<boolean> {
+  const exposure = await findExposure(ctx, subject);
+  if (exposure === null) {
+    return false;
+  }
+  await bumpTally(
+    ctx,
+    {
+      experimentKey: subject.experimentKey,
+      scope: subject.scope,
+      variant: exposure.variant,
+    },
+    { exposures: -exposure.count, subjects: -1 },
+  );
+  await ctx.db.delete("exposures", exposure._id);
+  return true;
+}
 
 /**
  * Erase a subject's footprint in one experiment — their assignment and exposure
@@ -427,50 +622,27 @@ export const logExposure = mutation({
  * Applies no length limit, so rows stored with a longer `subjectRef` can be erased.
  */
 export const forgetSubject = mutation({
-  args: { scope: v.string(), key: v.string(), subjectRef: v.string() },
-  returns: v.boolean(),
+  args: { key: v.string(), scope: v.string(), subjectRef: v.string() },
   handler: async (ctx, args) => {
-    assertNonEmpty({ scope: args.scope, key: args.key, subjectRef: args.subjectRef });
-    let deleted = false;
-    const assignment = await ctx.db
-      .query("assignments")
-      .withIndex("by_scope_experiment_subject", (q) =>
-        q
-          .eq("scope", args.scope)
-          .eq("experimentKey", args.key)
-          .eq("subjectRef", args.subjectRef),
-      )
-      .unique();
-    if (assignment !== null) {
-      await bumpTally(ctx, args.scope, args.key, assignment.variant, {
-        assigned: -1,
-      });
-      await ctx.db.delete("assignments", assignment._id);
-      deleted = true;
-    }
-    const exposure = await ctx.db
-      .query("exposures")
-      .withIndex("by_scope_experiment_subject", (q) =>
-        q
-          .eq("scope", args.scope)
-          .eq("experimentKey", args.key)
-          .eq("subjectRef", args.subjectRef),
-      )
-      .unique();
-    if (exposure !== null) {
-      await bumpTally(ctx, args.scope, args.key, exposure.variant, {
-        subjects: -1,
-        exposures: -exposure.count,
-      });
-      await ctx.db.delete("exposures", exposure._id);
-      deleted = true;
-    }
-    return deleted;
+    assertNonEmpty([
+      ["scope", args.scope],
+      ["key", args.key],
+      ["subjectRef", args.subjectRef],
+    ]);
+    const subject = {
+      experimentKey: args.key,
+      scope: args.scope,
+      subjectRef: args.subjectRef,
+    };
+    const forgotAssignment = await forgetAssignment(ctx, subject);
+    const forgotExposure = await forgetExposure(ctx, subject);
+    return forgotAssignment || forgotExposure;
   },
+  returns: v.boolean(),
 });
 
 /**
- * Delete an experiment and all of its data — the definition, every assignment,
+ * Delete an experiment and all its data — the definition, every assignment,
  * exposure, and tally row. Bounded: removes up to `batch` rows per table per pass
  * and self-reschedules until the children are drained, then deletes the definition.
  * Until then the definition is marked `deleting`, so `define` refuses it.
@@ -479,11 +651,18 @@ export const forgetSubject = mutation({
  * or `key` can be deleted.
  */
 export const deleteExperiment = mutation({
-  args: { scope: v.string(), key: v.string(), batch: v.number() },
-  returns: v.number(),
+  args: { batch: v.number(), key: v.string(), scope: v.string() },
   handler: async (ctx, args) => {
-    assertNonEmpty({ scope: args.scope, key: args.key });
-    if (!Number.isFinite(args.batch) || !Number.isInteger(args.batch) || args.batch < 1 || args.batch > 500) {
+    assertNonEmpty([
+      ["scope", args.scope],
+      ["key", args.key],
+    ]);
+    if (
+      !Number.isFinite(args.batch) ||
+      !Number.isInteger(args.batch) ||
+      args.batch < 1 ||
+      args.batch > 500
+    ) {
       throw new ConvexError({
         code: "INVALID_BATCH",
         message: "batch must be an integer between 1 and 500",
@@ -491,6 +670,7 @@ export const deleteExperiment = mutation({
     }
     return await deletePass(ctx, args);
   },
+  returns: v.number(),
 });
 
 /**
@@ -501,13 +681,13 @@ export const deleteExperiment = mutation({
  */
 export const deleteExperimentPass = internalMutation({
   args: {
-    scope: v.string(),
-    key: v.string(),
     batch: v.number(),
     experimentId: v.union(v.id("experiments"), v.null()),
+    key: v.string(),
+    scope: v.string(),
   },
-  returns: v.number(),
   handler: async (ctx, args) => deletePass(ctx, args, args.experimentId),
+  returns: v.number(),
 });
 
 /**
@@ -516,72 +696,86 @@ export const deleteExperimentPass = internalMutation({
  */
 async function deletePass(
   ctx: MutationCtx,
-  args: { scope: string; key: string; batch: number },
+  args: { batch: number; key: string; scope: string },
   pinned?: Id<"experiments"> | null,
 ): Promise<number> {
-  const def = await ctx.db
-    .query("experiments")
-    .withIndex("by_scope_key", (q) =>
-      q.eq("scope", args.scope).eq("key", args.key),
-    )
-    .unique();
-  const current = def === null ? null : def._id;
+  const definition = await findExperiment(ctx, args);
+  const current = definition === null ? null : definition._id;
   if (pinned !== undefined && pinned !== current) {
     return 0;
   }
-  let removed = 0;
-  const assignments = await ctx.db
+  const removed = [
+    await deleteAssignments(ctx, args),
+    await deleteExposures(ctx, args),
+    await deleteTallies(ctx, args),
+  ];
+  if (removed.includes(args.batch)) {
+    // Mark the definition so `define` refuses it until the last pass deletes it;
+    // otherwise a re-definition would be wiped by the passes still pending.
+    if (definition !== null && definition.deleting !== true) {
+      await ctx.db.patch("experiments", definition._id, { deleting: true });
+    }
+    // Pin the next pass to this definition, so a pass left over from a second
+    // chain never deletes a definition created after this one is gone.
+    await ctx.scheduler.runAfter(0, internal.mutations.deleteExperimentPass, {
+      batch: args.batch,
+      experimentId: current,
+      key: args.key,
+      scope: args.scope,
+    });
+  } else if (definition !== null) {
+    await ctx.db.delete("experiments", definition._id);
+  }
+  return removed.reduce((sum, count) => sum + count, 0);
+}
+
+/** Delete up to `batch` assignment rows of the experiment. Returns the count. */
+async function deleteAssignments(
+  ctx: MutationCtx,
+  args: { batch: number; key: string; scope: string },
+): Promise<number> {
+  const rows = await ctx.db
     .query("assignments")
     .withIndex("by_scope_experiment_subject", (q) =>
       q.eq("scope", args.scope).eq("experimentKey", args.key),
     )
     .take(args.batch);
-  for (const row of assignments) {
+  for (const row of rows) {
     await ctx.db.delete("assignments", row._id);
-    removed++;
   }
-  const exposures = await ctx.db
+  return rows.length;
+}
+
+/** Delete up to `batch` exposure rows of the experiment. Returns the count. */
+async function deleteExposures(
+  ctx: MutationCtx,
+  args: { batch: number; key: string; scope: string },
+): Promise<number> {
+  const rows = await ctx.db
     .query("exposures")
     .withIndex("by_scope_experiment", (q) =>
       q.eq("scope", args.scope).eq("experimentKey", args.key),
     )
     .take(args.batch);
-  for (const row of exposures) {
+  for (const row of rows) {
     await ctx.db.delete("exposures", row._id);
-    removed++;
   }
-  const tallies = await ctx.db
+  return rows.length;
+}
+
+/** Delete up to `batch` tally rows of the experiment. Returns the count. */
+async function deleteTallies(
+  ctx: MutationCtx,
+  args: { batch: number; key: string; scope: string },
+): Promise<number> {
+  const rows = await ctx.db
     .query("variantTallies")
     .withIndex("by_scope_experiment", (q) =>
       q.eq("scope", args.scope).eq("experimentKey", args.key),
     )
     .take(args.batch);
-  for (const row of tallies) {
+  for (const row of rows) {
     await ctx.db.delete("variantTallies", row._id);
-    removed++;
   }
-  const drained =
-    assignments.length < args.batch &&
-    exposures.length < args.batch &&
-    tallies.length < args.batch;
-  if (!drained) {
-    // Mark the definition so `define` refuses it until the last pass deletes it;
-    // otherwise a re-definition would be wiped by the passes still pending.
-    if (def !== null && def.deleting !== true) {
-      await ctx.db.patch("experiments", def._id, { deleting: true });
-    }
-    // Pin the next pass to this definition, so a pass left over from a second
-    // chain never deletes a definition created after this one is gone.
-    await ctx.scheduler.runAfter(0, internal.mutations.deleteExperimentPass, {
-      scope: args.scope,
-      key: args.key,
-      batch: args.batch,
-      experimentId: current,
-    });
-    return removed;
-  }
-  if (def !== null) {
-    await ctx.db.delete("experiments", def._id);
-  }
-  return removed;
+  return rows.length;
 }

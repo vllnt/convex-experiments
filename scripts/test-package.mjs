@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import {
   mkdirSync,
   mkdtempSync,
@@ -59,18 +60,41 @@ const peers = [
 /**
  * A consumer file per `exports` entry (a `.js` twin reuses its extensionless
  * snippet). An export without a snippet fails the test, so none is skipped.
- * @type {Record<string, (specifier: string, name: string) => string>}
+ * @type {Map<string, (specifier: string, name: string) => string>}
  */
-const consumers = {
-  ".": (
-    s,
-  ) => `import { Experiments, type ExperimentsComponent, type Variant, type VariantResult } from "${s}";
+const consumers = new Map([
+  [
+    ".",
+    (
+      s,
+    ) => `import { Experiments, type ExperimentsComponent, type Variant, type VariantResult } from "${s}";
 declare const component: ExperimentsComponent;
 export const variants: Variant[] = [{ key: "control", weight: 1 }, { key: "treatment", weight: 1 }];
 export const experiments = new Experiments(component, { defaultScope: "app" });
 export type Row = VariantResult;
 `,
-  "./react": (s) => `import { makeFunctionReference } from "convex/server";
+  ],
+  [
+    "./_generated/component",
+    (s, name) => `import { Experiments } from "${name}";
+import type { ComponentApi } from "${s}";
+declare const component: ComponentApi<"experiments">;
+export const experiments = new Experiments(component);
+`,
+  ],
+  [
+    "./convex.config",
+    (s) => `import { defineApp } from "convex/server";
+import experiments from "${s}";
+const app = defineApp();
+app.use(experiments);
+app.use(experiments, { name: "checkout" });
+export default app;
+`,
+  ],
+  [
+    "./react",
+    (s) => `import { makeFunctionReference } from "convex/server";
 import { useAssignment, useExperimentResults, useVariant } from "${s}";
 type Args = { scope?: string; key: string; subjectRef: string };
 const peek = makeFunctionReference<"query", Args, { variant: string | null }>("example:peek");
@@ -80,19 +104,10 @@ export function Banner({ subjectRef }: { subjectRef: string }) {
 }
 export const hooks = { useAssignment, useExperimentResults };
 `,
-  "./convex.config": (s) => `import { defineApp } from "convex/server";
-import experiments from "${s}";
-const app = defineApp();
-app.use(experiments);
-app.use(experiments, { name: "checkout" });
-export default app;
-`,
-  "./_generated/component": (s, name) => `import { Experiments } from "${name}";
-import type { ComponentApi } from "${s}";
-declare const component: ComponentApi<"experiments">;
-export const experiments = new Experiments(component);
-`,
-  "./test": (s) => `import { convexTest } from "convex-test";
+  ],
+  [
+    "./test",
+    (s) => `import { convexTest } from "convex-test";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { register } from "${s}";
@@ -100,12 +115,27 @@ const t = convexTest(defineSchema({ notes: defineTable({ body: v.string() }) }),
 register(t);
 register(t, "checkout");
 `,
-};
+  ],
+]);
+
+/**
+ * @typedef {string | Record<string, string>} ExportTarget
+ * @typedef {{
+ *   exports: Record<string, ExportTarget>,
+ *   name: string,
+ *   packageManager?: string,
+ *   pnpm?: unknown,
+ * }} Package
+ * @typedef {{ message: string, stderr?: string, stdout?: string }} CommandError
+ */
 
 const directory = resolve(process.argv[2] ?? process.cwd());
-const pkg = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+/** @type {Package} */
+const package_ = JSON.parse(
+  readFileSync(join(directory, "package.json"), "utf8"),
+);
 
-/** @type {{ files: { path: string }[] }[]} */
+/** @type {[{ files: { path: string }[] }]} */
 const [pack] = JSON.parse(
   execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
     cwd: directory,
@@ -117,17 +147,19 @@ const packed = new Set(pack.files.map((file) => file.path));
 /** @type {string[]} */
 const problems = [];
 
-for (const path of required) {
+required.forEach((path) => {
   if (!packed.has(path)) problems.push(`missing from tarball: ${path}`);
-}
-for (const path of packed) {
+});
+packed.forEach((path) => {
   if (forbidden.some((pattern) => pattern.test(path)))
     problems.push(`must not ship: ${path}`);
-}
+});
 
-// llms.txt is read from the installed package, so its links must stay inside it.
-const index = readFileSync(join(directory, "llms.txt"), "utf8");
-for (const [, target] of index.matchAll(/\]\(([^)\s]+)\)/g)) {
+/**
+ * llms.txt is read from the installed package, so its links must stay inside it.
+ * @param {string} target
+ */
+function checkLlmsLink(target) {
   const blob = repositoryBlob.exec(target)?.[1];
   if (blob !== undefined) {
     if (packed.has(blob))
@@ -135,26 +167,44 @@ for (const [, target] of index.matchAll(/\]\(([^)\s]+)\)/g)) {
         `llms.txt links shipped file by URL, use ./${blob}: ${target}`,
       );
   } else if (!/^[a-z][a-z0-9+.-]*:|^#/i.test(target)) {
-    const path = target.replace(/^\.\//, "").split("#")[0];
+    const path = target.replace(/^\.\//, "").split("#")[0] ?? "";
     if (!packed.has(path))
       problems.push(`llms.txt link not in tarball: ${target}`);
   }
 }
+[
+  ...readFileSync(join(directory, "llms.txt"), "utf8").matchAll(
+    /\]\(([^)\s]+)\)/g,
+  ),
+].forEach(([, target = ""]) => {
+  checkLlmsLink(target);
+});
 
-/** Run a command quietly; on failure, report its output as one problem. */
-function run(label, command, args, cwd) {
+/**
+ * Run a command with its output captured; on failure, report that output as one problem.
+ * @param {string} label
+ * @param {[string, ...string[]]} commandLine
+ * @param {string} cwd
+ */
+function run(label, commandLine, cwd) {
+  const [command, ...arguments_] = commandLine;
   try {
-    execFileSync(command, args, { cwd, encoding: "utf8", stdio: "pipe" });
+    execFileSync(command, arguments_, { cwd, encoding: "utf8", stdio: "pipe" });
     return true;
   } catch (error) {
-    const output = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
-    problems.push(`${label} failed:\n${output || error.message}`);
+    const failure = /** @type {CommandError} */ (error);
+    const output = `${failure.stdout ?? ""}${failure.stderr ?? ""}`.trim();
+    problems.push(`${label} failed:\n${output || failure.message}`);
     return false;
   }
 }
 
-/** Version spec that reproduces the repo's resolved copy, including npm: aliases. */
+/**
+ * Version spec that reproduces the repo's resolved copy, including npm: aliases.
+ * @param {string} peer
+ */
 function pinned(peer) {
+  /** @type {{ name: string, version: string }} */
   const installed = JSON.parse(
     readFileSync(join(directory, "node_modules", peer, "package.json"), "utf8"),
   );
@@ -163,15 +213,19 @@ function pinned(peer) {
     : `npm:${installed.name}@${installed.version}`;
 }
 
-const entries = Object.entries(pkg.exports).filter(
+/** @param {string} subpath */
+const specifierOf = (subpath) => `${package_.name}${subpath.slice(1)}`;
+
+const entries = Object.entries(package_.exports).filter(
   ([subpath]) => subpath !== "./package.json",
 );
-const tmp = mkdtempSync(join(tmpdir(), "convex-experiments-package-"));
+const temporary = mkdtempSync(join(tmpdir(), "convex-experiments-package-"));
 try {
+  /** @type {[{ filename: string }]} */
   const [{ filename }] = JSON.parse(
     execFileSync(
       "npm",
-      ["pack", "--json", "--ignore-scripts", "--pack-destination", tmp],
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", temporary],
       {
         cwd: directory,
         encoding: "utf8",
@@ -179,23 +233,28 @@ try {
       },
     ),
   );
-  const dependencies = { [pkg.name]: `file:${join(tmp, filename)}` };
-  for (const peer of peers) dependencies[peer] = pinned(peer);
-  const project = join(tmp, "consumer");
+  const dependencies = {
+    [package_.name]: `file:${join(temporary, filename)}`,
+    ...Object.fromEntries(peers.map((peer) => [peer, pinned(peer)])),
+  };
+  const project = join(temporary, "consumer");
   mkdirSync(project);
-  const write = (file, content) => writeFileSync(join(project, file), content);
+  /** @param {string} file @param {string} content */
+  const write = (file, content) => {
+    writeFileSync(join(project, file), content);
+  };
   // The repo's pnpm settings carry the blocked build scripts (package.json) and the
   // release-age gate (pnpm-workspace.yaml). The copied workspace file makes the
   // consumer its own workspace root; `--ignore-workspace` would drop its settings.
   write(
     "package.json",
     JSON.stringify({
+      dependencies,
       // Corepack then runs the repo's pnpm here too, not the newest release.
-      packageManager: pkg.packageManager,
+      packageManager: package_.packageManager,
+      pnpm: package_.pnpm,
       private: true,
       type: "module",
-      dependencies,
-      pnpm: pkg.pnpm,
     }),
   );
   write(
@@ -205,8 +264,7 @@ try {
 
   const installed = run(
     "pnpm install of the packed tarball",
-    "pnpm",
-    ["install", "--no-frozen-lockfile", "--prefer-offline"],
+    ["pnpm", "install", "--no-frozen-lockfile", "--prefer-offline"],
     project,
   );
   if (installed) {
@@ -216,7 +274,7 @@ try {
           ? /\.m?js$/.test(target)
           : "default" in target,
       )
-      .map(([subpath]) => `${pkg.name}${subpath.slice(1)}`);
+      .map(([subpath]) => specifierOf(subpath));
     write(
       "runtime.mjs",
       `for (const specifier of ${JSON.stringify(runtime)}) {
@@ -227,38 +285,40 @@ try {
     );
     const imported = run(
       "node import of runtime entries",
-      "node",
-      ["runtime.mjs"],
+      ["node", "runtime.mjs"],
       project,
     );
 
+    /** @type {string[]} */
     const files = [];
-    entries.forEach(([subpath], i) => {
-      const consumer = consumers[subpath.replace(/\.js$/, "")];
+    entries.forEach(([subpath], index) => {
+      const consumer = consumers.get(subpath.replace(/\.js$/, ""));
       if (consumer === undefined) {
         problems.push(`no type-check consumer for export "${subpath}"`);
         return;
       }
-      files.push(`entry-${i}.tsx`);
-      write(files.at(-1), consumer(`${pkg.name}${subpath.slice(1)}`, pkg.name));
+      const file = `entry-${index}.tsx`;
+      files.push(file);
+      write(file, consumer(specifierOf(subpath), package_.name));
     });
     write(
       "tsconfig.json",
       JSON.stringify({
         compilerOptions: {
-          strict: true,
-          target: "es2022",
+          exactOptionalPropertyTypes: true,
+          jsx: "react-jsx",
           lib: ["es2022", "dom"],
           module: "nodenext",
           moduleResolution: "nodenext",
-          jsx: "react-jsx",
-          skipLibCheck: false,
-          exactOptionalPropertyTypes: true,
           noEmit: true,
+          skipLibCheck: false,
+          strict: true,
+          target: "es2022",
         },
         files,
       }),
     );
+    /** @type {{ bin: string | Record<string, string> }} */
     const typescript = JSON.parse(
       readFileSync(
         join(project, "node_modules/typescript/package.json"),
@@ -270,27 +330,36 @@ try {
         ? typescript.bin
         : Object.entries(typescript.bin).find(([name]) =>
             name.startsWith("tsc"),
-          )[1];
+          )?.[1];
+    if (bin === undefined) {
+      throw new Error("the installed typescript package has no tsc bin");
+    }
     const typed = run(
       "tsc --noEmit of the strict consumer",
-      "node",
-      [join(project, "node_modules/typescript", bin), "--project", project],
+      [
+        "node",
+        join(project, "node_modules/typescript", bin),
+        "--project",
+        project,
+      ],
       project,
     );
     if (imported && typed && files.length === entries.length)
-      console.log(
+      console.info(
         `OK    packed install: node imports ${runtime.length} entries, tsc checks ${files.length} exports`,
       );
   }
 } finally {
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(temporary, { force: true, recursive: true });
 }
 
 if (problems.length > 0) {
-  for (const problem of problems) console.error(`FAIL  ${problem}`);
+  problems.forEach((problem) => {
+    console.error(`FAIL  ${problem}`);
+  });
   process.exitCode = 1;
 } else {
-  console.log(
+  console.info(
     `OK    package contents: ${packed.size} files, llms.txt links resolve`,
   );
 }
